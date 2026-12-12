@@ -1,0 +1,44 @@
+{
+  "name": "lightxterm",
+  "version": "1.1.0",
+  "description": "轻量级跨平台 SSH 终端客户端",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri:build:win": "tauri build --bundles nsis",
+    "tauri:build:linux": "tauri build --bundles deb",
+    "tauri:build:mac": "tauri build --bundles dmg",
+    "tauri:icon": "tauri icon",
+    "release:sync": "node scripts/release.mjs --sync",
+    "release:check": "node scripts/release.mjs --check",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "check:render": "node scripts/smoke-render.mjs",
+    "check:rust": "cargo test --lib --manifest-path src-tauri/Cargo.toml",
+    "verify": "npm run build && node scripts/check-i18n.mjs && node scripts/smoke-render.mjs && npm run check:rust"
+  },
+  "dependencies": {
+    "@arco-design/web-vue": "^2.55.0",
+    "@tauri-apps/api": "^2.11.0",
+    "@tauri-apps/plugin-dialog": "^2.7.1",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-search": "^0.15.0",
+    "@xterm/xterm": "^5.5.0",
+    "pinia": "^2.1.7",
+    "vue": "^3.4.21",
+    "vue-i18n": "^9.10.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^25.6.0",
+    "@vitejs/plugin-vue": "^5.0.4",
+    "typescript": "^5.4.2",
+    "vite": "^5.4.21",
+    "vue-tsc": "^2.0.6"
+  },
+  "license": "MIT"
+}

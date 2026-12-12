@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "LightXTerm",
+  "version": "1.1.0",
+  "identifier": "com.lightxterm.desktop",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "LightXTerm",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 1200,
+        "minHeight": 800,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "LightXTerm Team",
+    "homepage": "https://github.com/mycve/lightxterm",
+    "copyright": "Copyright © 2026 LightXTerm Team. All rights reserved.",
+    "license": "MIT",
+    "icon": [
+      "icons/light/32x32.png",
+      "icons/light/128x128.png",
+      "icons/light/128x128@2x.png",
+      "icons/light/icon.icns",
+      "icons/light/icon.ico"
+    ],
+    "shortDescription": "轻量级 SSH 终端客户端",
+    "longDescription": "LightXTerm 是一个轻量级跨平台 SSH 终端客户端，支持多会话、SFTP 文件管理、端口转发等功能。",
+    "category": "DeveloperTool",
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "windows": {
+      "wix": null,
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "desktopTemplate": null
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

@@ -1,0 +1,54 @@
+[package]
+name = "lightxterm"
+version = "1.1.0"
+description = "轻量级跨平台 SSH 终端客户端"
+authors = ["LightXTerm Team"]
+license = "MIT"
+repository = "https://github.com/mycve/lightxterm"
+homepage = "https://github.com/mycve/lightxterm"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "lightxterm_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.11", features = [] }
+tauri-plugin-dialog = "2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
+ssh2 = "0.9.7"
+base64 = "0.22"
+encoding_rs = "0.8"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+getrandom = "0.4"
+tokio = { version = "1", features = ["net", "sync"] }
+tempfile = "3"
+hex = "0.4"
+semver = "1"
+sha2 = "0.10"
+socket2 = { version = "0.6", features = ["all"] }
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+ssh2 = { version = "0.9.7", features = ["openssl-on-win32", "vendored-openssl"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+[profile.release]
+debug = 0
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
