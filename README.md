@@ -4,6 +4,8 @@ LightXTerm 是一款轻量的 SSH 客户端，支持 Windows、macOS 和 Linux�
 
 [下载最新版](https://github.com/mycve/lightxterm/releases/latest) · [查看更新记录](https://github.com/mycve/lightxterm/releases)
 
+![LightXTerm 深色工作台，左侧为主机分组，中间为上下分屏的 SSH 终端，右侧为 SFTP 文件列表](docs/images/workspace.png)
+
 ## 主要功能
 
 - **主机管理**　按分组整理和搜索服务器，也可以导入已有的 SSH 配置。
