@@ -43,6 +43,9 @@ zeroize = "1"
 ssh2 = { version = "0.9.7", features = ["openssl-on-win32", "vendored-openssl"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+ssh2 = { version = "0.9.7", features = ["vendored-openssl"] }
+
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
 
