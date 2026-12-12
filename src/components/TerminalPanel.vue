@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, watch, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Grid2X2, Columns2, Rows2, Pin, Plus, Search, FileCode2, X, SquareTerminal, Command } from '@lucide/vue'
-import { Button, Modal } from '@arco-design/web-vue'
+import { Button, Message, Modal } from '@arco-design/web-vue'
 import { useAppStore } from '@/stores/app'
 import type { Session } from '@/stores/app'
 import { useTerminal } from '@/composables/useTerminal'
@@ -396,48 +396,43 @@ async function closeContextSession() {
   if (session) await closeSessionWithConfirm(session)
 }
 
+async function closeSessions(targets: Session[]) {
+  if (!targets.length) return
+  const draft = store.editors.find(file => targets.includes(file.session) && (file.modified || file.saving))
+  if (draft) {
+    store.activateEditor(draft)
+    Message.warning(t('workbench.closeDraft'))
+    return
+  }
+  const ids = targets.map(session => session.sessionId)
+  if (!await confirmCloseSessions(targets)) return
+
+  // 最后关闭当前标签，避免中途挂载即将销毁的终端。
+  const active = store.activeSessionId
+  for (const id of ids) {
+    if (id !== active) await disconnect(id)
+  }
+  if (active && ids.includes(active)) await disconnect(active)
+}
+
 async function closeOtherSessions() {
   const session = tabContextMenu.value.session
   hideTabContextMenu()
   if (!session) return
-
-  const ids = store.sessions
-    .filter(item => !item.pinned && item.sessionId !== session.sessionId)
-    .map(item => item.sessionId)
-  const confirmed = await confirmCloseSessions(store.sessions.filter(item => ids.includes(item.sessionId)))
-  if (!confirmed) return
-
-  for (const id of ids) {
-    await disconnect(id)
-  }
-  store.activeSessionId = session.sessionId
-  mountTerminal(session.sessionId)
+  await closeSessions(displaySessions.value.filter(item => !item.pinned && item !== session))
 }
 
 async function closeSessionsToRight() {
   const session = tabContextMenu.value.session
   hideTabContextMenu()
   if (!session) return
-
-  const index = displaySessions.value.findIndex(item => item.sessionId === session.sessionId)
-  if (index < 0) return
-  const ids = displaySessions.value.slice(index + 1).filter(item => !item.pinned).map(item => item.sessionId)
-  const confirmed = await confirmCloseSessions(store.sessions.filter(item => ids.includes(item.sessionId)))
-  if (!confirmed) return
-
-  for (const id of ids) {
-    await disconnect(id)
-  }
+  const index = displaySessions.value.indexOf(session)
+  if (index >= 0) await closeSessions(displaySessions.value.slice(index + 1).filter(item => !item.pinned))
 }
 
 async function closeDisconnectedSessions() {
   hideTabContextMenu()
-  const ids = store.sessions
-    .filter(isSessionDisconnected)
-    .map(item => item.sessionId)
-  for (const id of ids) {
-    await disconnect(id)
-  }
+  await closeSessions(store.sessions.filter(item => !item.pinned && isSessionDisconnected(item)))
 }
 
 function handleTerminalWheel(event: WheelEvent) {
