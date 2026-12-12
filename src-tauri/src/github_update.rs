@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{env, time::Duration};
 
 const REPOSITORY: &str = "mycve/lightxterm";
+const UPDATE_MANIFEST: &str = "lightxterm-update.json";
 
 #[derive(Deserialize)]
 pub(super) struct Release {
@@ -72,25 +73,30 @@ impl Release {
 }
 
 pub(super) fn latest_release() -> Result<Release, String> {
-    let response = reqwest::blocking::Client::builder()
+    let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(15))
+        .user_agent(concat!("LightXTerm/", env!("CARGO_PKG_VERSION")))
         .build()
-        .and_then(|client| {
-            client
-                .get(format!(
-                    "https://api.github.com/repos/{REPOSITORY}/releases/latest"
-                ))
-                .header("Accept", "application/vnd.github+json")
-                .header(
-                    "User-Agent",
-                    concat!("LightXTerm/", env!("CARGO_PKG_VERSION")),
-                )
-                .send()
-        })
         .map_err(|err| error_with_log("GitHub update check failed", err))?;
-    let response = response
-        .error_for_status()
+    // Release downloads do not consume the anonymous REST API quota.
+    if let Ok(response) = client
+        .get(format!(
+            "https://github.com/{REPOSITORY}/releases/latest/download/{UPDATE_MANIFEST}"
+        ))
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+    {
+        return serde_json::from_reader(response)
+            .map_err(|err| error_with_log("Invalid GitHub update manifest", err));
+    }
+    let response = client
+        .get(format!(
+            "https://api.github.com/repos/{REPOSITORY}/releases/latest"
+        ))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|err| error_with_log("GitHub update check failed", err))?;
     serde_json::from_reader(response)
         .map_err(|err| error_with_log("Invalid GitHub Releases response", err))

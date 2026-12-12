@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const mode = process.argv[2]
-if (!['--sync', '--check', '--ci'].includes(mode) || process.argv.length !== 3) {
-  throw new Error('Usage: node scripts/release.mjs --sync | --check | --ci')
+if (!['--sync', '--check', '--ci', '--manifest'].includes(mode) || process.argv.length !== 3) {
+  throw new Error('Usage: node scripts/release.mjs --sync | --check | --ci | --manifest')
 }
 
 const root = new URL('../', import.meta.url)
@@ -58,4 +58,25 @@ if (mode === '--ci') {
   const delimiter = randomUUID()
   appendFileSync(output, `body<<${delimiter}\n${notes.trim()}\n${delimiter}\n`, 'utf8')
 }
-console.log(`Release v${version}`)
+
+if (mode === '--manifest') {
+  const tag = `v${version}`
+  const repo = process.env.GITHUB_REPOSITORY
+  const draft = JSON.parse(readFileSync(0, 'utf8'))
+  if (!repo || draft?.tag_name !== tag || !draft.draft || draft.prerelease) {
+    throw new Error(`Expected a stable release draft for ${tag}`)
+  }
+  const assets = ['_x64-setup.exe', '_universal.dmg', '_amd64.deb'].map(suffix => {
+    const matches = draft.assets.filter(asset => asset.name.startsWith('LightXTerm_') && asset.name.endsWith(suffix))
+    if (matches.length !== 1) throw new Error(`Expected exactly one installer ending in ${suffix}`)
+    const { name, browser_download_url, size, digest, state } = matches[0]
+    if (state !== 'uploaded' || size <= 0 || !/^sha256:[0-9a-f]{64}$/i.test(digest) ||
+        browser_download_url !== `https://github.com/${repo}/releases/download/${tag}/${name}`) {
+      throw new Error(`Missing or invalid download metadata for ${name}`)
+    }
+    return { name, browser_download_url, size, digest }
+  })
+  process.stdout.write(json({ tag_name: tag, body: notes.trim(), assets }))
+} else {
+  console.log(`Release v${version}`)
+}

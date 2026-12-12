@@ -48,3 +48,21 @@ jobs:
           releaseBody: ${{ steps.release.outputs.body }}
           releaseDraft: true
           args: ${{ matrix.args }}
+
+  update-manifest:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Upload GitHub update manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag and .draft)][0]' |
+            node scripts/release.mjs --manifest > lightxterm-update.json
+          gh release upload "$GITHUB_REF_NAME" lightxterm-update.json --clobber
