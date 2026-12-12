@@ -50,7 +50,6 @@ const splitIcons = { columns: Columns2, rows: Rows2, grid: Grid2X2 }
 
 watch(() => store.activeEditorId, async id => {
   await nextTick()
-  tabsListRef.value?.querySelector('.tab-item.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   if (!id && store.activeSessionId) focusTerminal(store.activeSessionId)
 })
 const panelRef = ref<HTMLElement>()
@@ -171,6 +170,19 @@ const displaySessions = computed<Session[]>(() => {
   return ordered
 })
 
+function revealActiveTab() {
+  if (draggingId.value) return
+  tabsListRef.value?.querySelector('.tab-item.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+watch([() => store.activeSessionId, () => store.activeEditorId, displaySessions], revealActiveTab, { flush: 'post' })
+watch(tabsListRef, (list, _, cleanup) => {
+  if (!list) return
+  const observer = new ResizeObserver(revealActiveTab)
+  observer.observe(list)
+  cleanup(() => observer.disconnect())
+})
+
 function tabElements(): HTMLElement[] {
   return Array.from(tabsListRef.value?.querySelectorAll<HTMLElement>('.tab-item') ?? [])
 }
@@ -196,7 +208,7 @@ function onTabPointerMove(event: PointerEvent) {
     if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
     // 超过阈值才进入拖动，避免误触发（否则会影响单击切换/双击重连）
     draggingId.value = pendingDragId
-    dragOrder.value = store.sessions.map((s) => s.sessionId)
+    dragOrder.value = displaySessions.value.map((s) => s.sessionId)
   }
 
   updateDragOrder(event.clientX)
@@ -222,6 +234,9 @@ function updateDragOrder(clientX: number) {
   }
 
   const ids = others.map((el) => el.dataset.sessionId as string)
+  const pinnedCount = store.sessions.filter(s => s.pinned && s.sessionId !== dragging).length
+  const pinned = store.sessions.find(s => s.sessionId === dragging)?.pinned
+  slot = pinned ? Math.min(slot, pinnedCount) : Math.max(slot, pinnedCount)
   const next = [...ids.slice(0, slot), dragging, ...ids.slice(slot)]
   if (next.join('\u0000') !== order.join('\u0000')) {
     dragOrder.value = next
@@ -404,9 +419,9 @@ async function closeSessionsToRight() {
   hideTabContextMenu()
   if (!session) return
 
-  const index = store.sessions.findIndex(item => item.sessionId === session.sessionId)
+  const index = displaySessions.value.findIndex(item => item.sessionId === session.sessionId)
   if (index < 0) return
-  const ids = store.sessions.slice(index + 1).filter(item => !item.pinned).map(item => item.sessionId)
+  const ids = displaySessions.value.slice(index + 1).filter(item => !item.pinned).map(item => item.sessionId)
   const confirmed = await confirmCloseSessions(store.sessions.filter(item => ids.includes(item.sessionId)))
   if (!confirmed) return
 
@@ -729,6 +744,7 @@ const sessionActivity = computed(() => {
 }
 
 .session-tabs {
+  container-type: inline-size;
   flex-shrink: 0;
   background: var(--terminal-tab-bg);
   padding: 0 8px;
@@ -895,6 +911,12 @@ const sessionActivity = computed(() => {
   justify-content: center;
   transition: all 0.2s ease;
   flex-shrink: 0;
+}
+
+@container (max-width: 340px) {
+  .tabs-header { gap: 2px; }
+  .tab-item { min-width: min(100px, 100%); max-width: 100%; }
+  .tab-add { width: 24px; }
 }
 
 .tab-add:hover {

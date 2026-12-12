@@ -108,7 +108,6 @@ watch(
     v-model:visible="visible"
     :title="t('sshImport.title')"
     :width="560"
-    :footer="false"
     unmount-on-close
   >
     <div class="ssh-import">
@@ -173,7 +172,7 @@ watch(
         <Button
           type="primary"
           :loading="importing"
-          :disabled="loading || !!error || hosts.length === 0"
+          :disabled="loading || !!error || !selected.size"
           @click="handleImport"
         >
           {{ t('sshImport.import', { count: selected.size }) }}
