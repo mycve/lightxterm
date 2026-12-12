@@ -70,11 +70,16 @@ if (mode === '--manifest') {
     const matches = draft.assets.filter(asset => asset.name.startsWith('LightXTerm_') && asset.name.endsWith(suffix))
     if (matches.length !== 1) throw new Error(`Expected exactly one installer ending in ${suffix}`)
     const { name, browser_download_url, size, digest, state } = matches[0]
+    const prefix = `https://github.com/${repo}/releases/download/`
+    const namePath = `/${name}`
+    const uploadedUnder = browser_download_url.slice(prefix.length, -namePath.length)
     if (state !== 'uploaded' || size <= 0 || !/^sha256:[0-9a-f]{64}$/i.test(digest) ||
-        browser_download_url !== `https://github.com/${repo}/releases/download/${tag}/${name}`) {
+        !/^[a-z0-9._-]+$/i.test(name) || !browser_download_url.startsWith(prefix) ||
+        !browser_download_url.endsWith(namePath) ||
+        (uploadedUnder !== tag && !/^untagged-[0-9a-f]+$/i.test(uploadedUnder))) {
       throw new Error(`Missing or invalid download metadata for ${name}`)
     }
-    return { name, browser_download_url, size, digest }
+    return { name, browser_download_url: `${prefix}${tag}${namePath}`, size, digest }
   })
   process.stdout.write(json({ tag_name: tag, body: notes.trim(), assets }))
 } else {
