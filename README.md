@@ -2,6 +2,18 @@
 
 轻量级跨平台 SSH 终端客户端，基于 Tauri 2.0 + xterm.js 构建。
 
+## 下载安装
+
+在 [GitHub Releases](https://github.com/mycve/lightxterm/releases/latest) 下载最新正式版。
+
+| 平台 | 架构 | 安装包 |
+| --- | --- | --- |
+| Windows | x64 | `*-setup.exe` |
+| macOS | Apple Silicon、Intel | `*_universal.dmg` |
+| Linux | amd64（Debian／Ubuntu） | `*_amd64.deb` |
+
+版本变更见 [发布说明](RELEASE.md)。客户端启动时自动检查更新，也可点击顶栏版本号手动检查。
+
 ## 功能特性
 
 - **SSH 连接管理** - 保存服务器，按组浏览和搜索，可选用已保存的主机作为单级跳板机
@@ -38,15 +50,15 @@ MCP 开启期间，SSH 网络断开会触发自动重连。同一标签的 MCP �
 
 ## 技术栈
 
-- **前端**: HTML + CSS + JavaScript + xterm.js
-- **后端**: Rust + Tauri 2.0 + ssh2
+- **前端**: Vue 3 + TypeScript + xterm.js
+- **桌面端**: Rust + Tauri 2 + libssh2
 - **跨平台**: Windows / macOS / Linux
 
 ## 开发环境
 
 ### 前置要求
 
-1. **Node.js** >= 18
+1. **Node.js** 22（与发布工作流一致）
 2. **Rust** 当前稳定版
 3. **系统依赖**:
 
@@ -87,7 +99,7 @@ Windows 上启动 `npm run dev` 并构建调试版 `cargo build --manifest-path 
 ### 安装依赖
 
 ```bash
-npm install
+npm ci
 ```
 
 ### 开发运行
@@ -108,20 +120,21 @@ npm run tauri dev
 
 ### 自动更新
 
-客户端启动和点击版本号时会检查 [GitHub Releases](https://github.com/mycve/lightxterm/releases) 的最新正式版本。安装包按本机架构选择，经 GitHub 提供的 SHA-256 校验后交给系统安装。草稿和预发布版本不会被自动推送。
+客户端从 GitHub Releases 查询最新正式版本。发现比当前版本更新的发行版时，客户端会提示更新。用户确认后，客户端按系统和架构下载安装包，校验 GitHub 提供的 SHA-256，再交给系统打开。此流程无需自建更新服务。
 
 ## 产物位置
 
-构建完成后，安装包位于:
+本地构建完成后，可在 `src-tauri/target/release/bundle/` 下找到安装包。显式使用 `--target` 时，目录为 `src-tauri/target/<target>/release/bundle/`。
 
-- **macOS**: `src-tauri/target/release/bundle/dmg/`
-- **Windows**: `src-tauri/target/release/bundle/msi/` 或 `nsis/`
-- **Linux**: `src-tauri/target/release/bundle/deb/` 或 `appimage/`
+- **macOS**: `dmg/`
+- **Windows**: `nsis/`
+- **Linux**: `deb/`
 
 ## 项目结构
 
 ```
 lightxterm/
+├── RELEASE.md                  # 版本号与发布说明
 ├── src/                        # 前端 (Vue 3 + TypeScript)
 │   ├── App.vue                 # 三区工作台布局
 │   ├── main.ts                 # 应用入口
@@ -140,9 +153,11 @@ lightxterm/
 │   ├── i18n/                   # 中英文文案
 │   └── styles/main.css         # 主题与密度变量
 ├── src-tauri/                  # Rust 后端
-│   ├── src/lib.rs              # SSH / SFTP / 转发 / 更新 / ssh_config 解析
+│   ├── src/lib.rs              # SSH / SFTP / 转发 / ssh_config 解析
+│   ├── src/github_update.rs    # GitHub Releases 查询与安装包选择
+│   ├── src/ssh_mcp.rs          # SSH 标签的 MCP 服务
 │   ├── src/task_manager.rs     # 传输任务与进度事件
-│   └── build.rs                # 注入更新签名密钥
+│   └── build.rs                # Tauri 构建入口
 └── scripts/                    # 校验脚本 (见下)
 ```
 
