@@ -139,46 +139,34 @@ function getConnectionName(connectionId: string): string {
     <p class="forward-target" :role="target ? undefined : 'status'">
       {{ target ? t('forward.targetSession', { host: target.label }) : t('forward.connectToForward') }}
     </p>
-    <Form v-if="target" :model="form" layout="inline" size="small" class="forward-form" @submit="handleSubmit">
-      <FormItem :label="t('forward.localPort')" hide-label>
+    <Form v-if="target" :model="form" layout="vertical" size="small" class="forward-form" @submit="handleSubmit">
+      <FormItem class="forward-host" :label="t('forward.remoteHost')">
+        <Input
+          v-model="form.remoteHost"
+          :aria-label="t('forward.remoteHost')"
+        />
+      </FormItem>
+      <FormItem :label="t('forward.localPort')">
         <InputNumber 
           v-model="form.localPort"
           :input-attrs="{ 'aria-label': t('forward.localPort') }"
-          :placeholder="t('forward.localPort')"
           model-event="input"
           :min="1"
           :max="65535"
           hide-button
-          style="width: 90px"
         />
       </FormItem>
-      <FormItem hide-label>
-        <span style="padding: 0 4px">→</span>
-      </FormItem>
-      <FormItem :label="t('forward.remoteHost')" hide-label>
-        <Input 
-          v-model="form.remoteHost"
-          :aria-label="t('forward.remoteHost')"
-          :placeholder="t('forward.remoteHost')"
-          style="width: 110px"
-        />
-      </FormItem>
-      <FormItem hide-label>
-        <span style="padding: 0 4px">:</span>
-      </FormItem>
-      <FormItem :label="t('forward.remotePort')" hide-label>
+      <FormItem :label="t('forward.remotePort')">
         <InputNumber 
           v-model="form.remotePort"
           :input-attrs="{ 'aria-label': t('forward.remotePort') }"
-          :placeholder="t('forward.remotePort')"
           model-event="input"
           :min="1"
           :max="65535"
           hide-button
-          style="width: 90px"
         />
       </FormItem>
-      <FormItem hide-label>
+      <FormItem class="forward-submit" hide-label>
         <Button 
           type="primary" 
           size="small"
@@ -197,25 +185,57 @@ function getConnectionName(connectionId: string): string {
 .forward-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--density-gap);
+  gap: var(--sidebar-inset);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 .forward-list {
-  max-height: 200px;
-  overflow-y: auto;
+  border-bottom: 1px solid var(--app-border);
+  padding-bottom: var(--density-gap);
 }
 
-.forward-form {
+.forward-list :deep(.arco-list-item) {
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
+  padding: var(--density-pad-y) 0;
+}
+
+.forward-list :deep(.arco-list-item-action) {
+  margin: 0;
 }
 
 .forward-target {
   color: var(--color-text-2);
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.forward-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sidebar-inset);
 }
 
 .forward-form :deep(.arco-form-item) {
-  margin-bottom: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.forward-form :deep(.arco-form-item-label-col) {
+  margin-bottom: 4px;
+}
+
+.forward-form :deep(.arco-form-item-label) {
+  font-size: 12px;
+  color: var(--color-text-2);
+}
+
+.forward-host,
+.forward-submit {
+  grid-column: 1 / -1;
+}
+
+.forward-submit :deep(.arco-btn) {
+  width: 100%;
 }
 </style>

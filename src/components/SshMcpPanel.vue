@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { Button, Empty, Space, Tag } from '@arco-design/web-vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -12,6 +12,12 @@ const store = useAppStore()
 const { toggleMcp, copyMcpUrl, mcpPending } = useSshMcp()
 const { reconnect, reconnectingSessions } = useTerminal()
 const session = computed(() => store.activeSession)
+const tools = ['exec', 'upload', 'download'] as const
+watch(session, current => {
+  if (!current) return
+  current.mcpPermissions ??= { exec: true, upload: true, download: true }
+  current.mcpReconnect ??= true
+}, { immediate: true })
 const mcpHost = computed(() => session.value?.mcpUrl ? new URL(session.value.mcpUrl).host : '')
 const activities = computed(() => session.value?.mcpActivity ?? [])
 const statusLabels = computed(() => ({
@@ -29,6 +35,13 @@ const statusColors = { running: 'blue', completed: 'green', failed: 'red', inter
       <div class="mcp-controls">
         <strong>{{ session.label }}</strong>
         <span>{{ !session.mcpUrl ? t('mcp.disabled') : session.status === 'connected' ? t('mcp.enabled') : t('mcp.sshUnavailable') }}</span>
+        <fieldset v-if="session.mcpPermissions" :disabled="!!session.mcpUrl || mcpPending.has(session.mcpTabId ?? session.sessionId)">
+          <label v-for="tool in tools" :key="tool">
+            <input type="checkbox" v-model="session.mcpPermissions[tool]" />
+            {{ t('workbench.' + tool) }}
+          </label>
+        </fieldset>
+        <label><input type="checkbox" v-model="session.mcpReconnect" /> {{ t('workbench.recovery') }}</label>
         <Space wrap>
           <Button
             size="small"
@@ -67,12 +80,26 @@ const statusColors = { running: 'blue', completed: 'green', failed: 'red', inter
 </template>
 
 <style scoped>
+.mcp-controls fieldset { border: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.mcp-controls label { display: flex; gap: 6px; align-items: center; font-size: 12px; }
 .mcp-panel, .mcp-controls {
   display: flex;
   flex-direction: column;
   gap: var(--density-gap);
 }
-.mcp-controls { align-items: flex-start; }
+.mcp-panel {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-text-1);
+}
+.mcp-controls {
+  align-items: flex-start;
+  gap: calc(var(--density-gap) + 3px);
+  padding-bottom: var(--sidebar-inset);
+  border-bottom: 1px solid var(--app-border);
+  margin-bottom: var(--density-gap);
+}
+.mcp-controls > span { font-size: 13px; color: var(--color-text-2); }
 .mcp-panel h3 { font-size: 13px; }
 .mcp-activity { list-style: none; }
 .mcp-activity li {

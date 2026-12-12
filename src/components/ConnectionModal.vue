@@ -22,6 +22,7 @@ const { connect } = useTerminal()
 const visible = ref(false)
 const activeTab = ref('list')
 const formConnecting = ref(false)
+const saving = ref(false)
 
 interface FingerprintPrompt {
   kind: 'fingerprint'
@@ -120,14 +121,22 @@ function configFromForm(): ConnectionConfig | undefined {
 }
 
 // 保存配置
-function saveConfig() {
+async function saveConfig() {
   const config = configFromForm()
   if (!config?.name) {
     Message.warning(t('message.invalidConfig'))
     return
   }
 
-  store.saveConnection(config)
+  try {
+    saving.value = true
+    await store.saveConnection(config)
+  } catch {
+    Message.error(t('workbench.credentials'))
+    return
+  } finally {
+    saving.value = false
+  }
   form.value = { ...config }
   Message.success(t('message.configSaved'))
 }
@@ -243,7 +252,7 @@ async function handleConnect(config: ConnectionConfig, label?: string, restoring
       try {
         const result = await connect(credentials, checkSavedKey, label, !restoring, jumpCredentials
           ? { credentials: jumpCredentials, probeFingerprint: probeJump } : undefined)
-        if (result?.fingerprint) {
+        if ('fingerprint' in result) {
           const server = result.jumpFingerprint ? jumpCredentials : config
           if (!server) throw new Error('ssh_jump_missing')
           if (!await confirmServer(server, result.fingerprint, result.jumpFingerprint ? jumpChanged : changed)) return cancelled(restoring)
@@ -255,7 +264,7 @@ async function handleConnect(config: ConnectionConfig, label?: string, restoring
         rememberKeyPassphrase(credentials)
         if (jumpCredentials) rememberKeyPassphrase(jumpCredentials)
         if (!restoring) Message.success(t('message.connectSuccess'))
-        return { status: 'connected' }
+        return { status: 'connected', sessionId: result.sessionId }
       } catch (error) {
         const raw = sshErrorDetail(error)
         const forJump = !!jumpCredentials && raw?.startsWith('ssh_jump:')
@@ -317,7 +326,11 @@ async function connectFromForm() {
 function openModal(event?: Event) {
   const detail = (event as CustomEvent | undefined)?.detail
   const conn = store.connections.find((c) => c.id === detail?.connectionId)
-  if (conn) selectConnection(conn)
+  if (conn && detail?.duplicate) {
+    addConnection()
+    const { name, host, port, user, authType, group, note, jumpHostId, privateKeyPath, certificatePath } = conn
+    Object.assign(form.value, { name, host, port, user, authType, group, note, jumpHostId, privateKeyPath, certificatePath })
+  } else if (conn) selectConnection(conn)
   else if (detail?.tab === 'config') addConnection()
   else {
     form.value = emptyForm()
@@ -404,7 +417,7 @@ onUnmounted(() => {
       
       <!-- 配置表单 -->
       <TabPane key="config" :title="t('connection.config')">
-        <Form :model="form" :disabled="formConnecting" layout="vertical" @submit="connectFromForm">
+        <Form :model="form" :disabled="formConnecting || saving" layout="vertical" @submit="connectFromForm">
           <FormItem :label="t('connection.name')" field="name">
             <Input v-model="form.name" :placeholder="t('connection.namePlaceholder')" />
           </FormItem>
@@ -440,8 +453,9 @@ onUnmounted(() => {
           
           <FormItem v-if="form.authType === 'cert'" :label="t('connection.certPath')" field="privateKeyPath">
             <InputGroup>
-              <Input 
-                v-model="form.privateKeyPath" 
+              <AutoComplete
+                :data="store.keyFiles"
+                v-model="form.privateKeyPath"
                 :placeholder="t('connection.certPathPlaceholder')"
                 style="flex: 1"
               />
@@ -475,6 +489,8 @@ onUnmounted(() => {
             </InputGroup>
           </FormItem>
           
+          <details class="advanced">
+            <summary>{{ t('workbench.advanced') }}</summary>
           <FormItem :label="t('connection.group')" field="group">
             <AutoComplete v-model="form.group" :data="groupNames" :placeholder="t('connection.groupPlaceholder')" />
           </FormItem>
@@ -495,6 +511,7 @@ onUnmounted(() => {
             <Input v-model="form.note" :placeholder="t('connection.notePlaceholder')" />
           </FormItem>
           
+          </details>
           <div class="form-actions">
             <Space>
               <Button
@@ -599,6 +616,7 @@ onUnmounted(() => {
   background: rgba(var(--primary-6), 0.06);
 }
 
+.advanced summary { cursor: pointer; margin-bottom: 14px; color: var(--color-text-2); }
 .form-actions {
   margin-top: 20px;
   padding-top: 16px;

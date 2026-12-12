@@ -2,7 +2,8 @@ import { reactive } from 'vue'
 import type { ConnectionConfig } from '@/stores/app'
 
 export type ConnectionOutcome =
-  | { status: 'connected' | 'cancelled' | 'busy' }
+  | { status: 'connected'; sessionId: string }
+  | { status: 'cancelled' | 'busy' }
   | { status: 'failed'; error?: string }
 
 export interface ConnectionRequest {

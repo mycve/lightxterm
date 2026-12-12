@@ -1,6 +1,8 @@
+import type { McpPermissions } from '@/api/tauri'
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
-import { forgetKeyPassphrase, rememberKeyPassphrase } from '@/utils/sshCredentials'
+import { workspaceEntry, readWorkspace } from '@/utils/workspace'
+import { createConnections } from './connections'
 import type { SshMcpActivity, TransferConflict } from '@/api/tauri'
 
 // 连接配置接口
@@ -12,6 +14,9 @@ export interface ConnectionConfig {
   user: string
   authType: 'password' | 'cert'
   password?: string
+  credentialId?: string
+  favorite?: boolean
+  lastUsed?: number
   privateKeyPath?: string
   certificatePath?: string
   keyPassphrase?: string
@@ -33,6 +38,16 @@ export interface Session {
   sftpLoaded?: boolean
   status?: 'connecting' | 'connected' | 'disconnected'
   contextDockOpen?: boolean
+  dockTab?: ContextDockTab
+  dockWidth?: number
+  dualPane?: boolean
+  localPath?: string
+  pinned?: boolean
+  detached?: boolean
+  grid?: string
+  connectMs?: number
+  mcpPermissions?: McpPermissions
+  mcpReconnect?: boolean
   mcpUrl?: string
   mcpTabId?: string
   mcpActivity?: SshMcpActivity[]
@@ -55,6 +70,19 @@ export type AppTheme = 'system' | 'cloud' | 'slate' | 'night' | 'warm'
 export type AppDensity = 'comfortable' | 'compact' | 'dense'
 
 // 右侧上下文面板分区
+export type SplitDirection = 'columns' | 'rows' | 'grid'
+
+export interface EditorTab {
+  id: string
+  session: Session
+  name: string
+  path: string
+  content: string
+  modified: boolean
+  saving: boolean
+  closeRequested: boolean
+}
+
 export type ContextDockTab = 'sftp' | 'forward' | 'mcp'
 
 // 转发规则接口
@@ -73,26 +101,27 @@ export interface ForwardRule extends SavedForward {
 
 // 存储键
 const STORAGE_KEYS = {
-  connections: 'lightxterm_connections',
   settings: 'lightxterm_settings',
   layout: 'lightxterm_layout',
 }
 
 /** 上次工作区里的一个会话（只存可重建的标识，不存凭据） */
-export interface WorkspaceEntry {
-  configId: string
-  label: string
+export interface WorkspaceEntry extends Pick<Session,
+  'configId' | 'label' | 'pinned' | 'contextDockOpen' | 'dockTab' | 'dockWidth' | 'dualPane'> {
+  active?: boolean
+  pane?: number
+  split?: SplitDirection
 }
 
 /** 右侧上下文面板默认宽度 */
-const DEFAULT_CONTEXT_DOCK_WIDTH = 440
+const DEFAULT_CONTEXT_DOCK_WIDTH = 360
 
 export const useAppStore = defineStore('app', () => {
   // 连接配置列表
-  const connections = ref<ConnectionConfig[]>([])
-  // 当前选中的连接配置 ID
-  const selectedConnectionId = ref<string | null>(null)
-  // 活动会话列表
+  const {
+    connections, selectedConnectionId, credentialWarning, restoreConnections,
+    saveConnection, deleteConnection, persistConnections,
+  } = createConnections()
   const sessions = ref<Session[]>([])
   // 当前活动会话 ID
   const activeSessionId = ref<string | null>(null)
@@ -105,13 +134,26 @@ export const useAppStore = defineStore('app', () => {
   // 无会话时的右侧面板状态独立保存。
   const idleContextDockOpen = ref(false)
   // 右侧面板当前分区
-  const contextDockTab = ref<ContextDockTab>('sftp')
+  const defaultTab = ref<ContextDockTab>('sftp')
+  const railMode = ref<'hosts' | 'favorites' | 'recent' | 'snippets'>('hosts')
+  const railWidth = ref(220)
+  const split = ref<SplitDirection | null>(null)
+  const panes = ref<string[]>([])
+  const editors = ref<EditorTab[]>([])
+  const activeEditorId = ref<string | null>(null)
+  const editorVisible = computed(() => activeEditorId.value !== null)
+  const splitDirections = computed<SplitDirection[]>(() =>
+    sessions.value.length >= 3 ? ['columns', 'rows', 'grid'] : ['columns', 'rows']
+  )
   // 右侧面板宽度（可拖拽）
-  const contextDockWidth = ref(DEFAULT_CONTEXT_DOCK_WIDTH)
+  const defaultWidth = ref(DEFAULT_CONTEXT_DOCK_WIDTH)
   // 命令面板
   const showCommandPalette = ref(false)
   // 设置面板
   const showSettings = ref(false)
+  const keyFiles = ref<string[]>([])
+  const copySelection = ref(false)
+  const pasteRight = ref(false)
   // ~/.ssh/config 导入面板
   const showSshImport = ref(false)
   // 主题
@@ -122,8 +164,8 @@ export const useAppStore = defineStore('app', () => {
   const followTerminalCwd = ref(true)
   const showSftpDotfiles = ref(true)
   const sftpConflict = ref<TransferConflict>('skip')
-  const sftpDualPane = ref(false)
-  const sftpLocalPath = ref<string>()
+  const defaultDual = ref(false)
+  const defaultLocalPath = ref<string>()
   // 上次工作区中打开的会话（用于一键恢复，不自动连接）
   const lastWorkspace = ref<WorkspaceEntry[]>([])
   const startupWorkspace = ref<WorkspaceEntry[]>()
@@ -144,17 +186,102 @@ export const useAppStore = defineStore('app', () => {
   )
 
   // 加载本地存储
-  function loadFromStorage() {
+  const contextDockTab = computed({
+    get: () => activeSession.value?.dockTab ?? defaultTab.value,
+    set(value: ContextDockTab) {
+      if (activeSession.value) activeSession.value.dockTab = value
+      else defaultTab.value = value
+    },
+  })
+  const contextDockWidth = computed({
+    get: () => activeSession.value?.dockWidth ?? defaultWidth.value,
+    set(value: number) {
+      if (activeSession.value) activeSession.value.dockWidth = value
+      else defaultWidth.value = value
+    },
+  })
+  const sftpLocalPath = computed({
+    get: () => activeSession.value?.localPath ?? defaultLocalPath.value,
+    set(value: string | undefined) {
+      if (activeSession.value) activeSession.value.localPath = value
+      else defaultLocalPath.value = value
+    },
+  })
+  const sftpDualPane = computed({
+    get: () => activeSession.value?.dualPane ?? defaultDual.value,
+    set(value: boolean) {
+      if (activeSession.value) activeSession.value.dualPane = value
+      else defaultDual.value = value
+    },
+  })
+
+  function activateEditor(tab: EditorTab) {
+    if (sessions.value.includes(tab.session)) switchSession(tab.session.sessionId)
+    activeEditorId.value = tab.id
+  }
+
+  function openEditor(session: Session, path: string, name: string, content: string) {
+    if (!sessions.value.includes(session)) return
+    let tab = editors.value.find(item => item.session === session && item.path === path)
+    if (!tab) {
+      tab = { id: crypto.randomUUID(), session, path, name, content, modified: false, saving: false, closeRequested: false }
+      editors.value.push(tab)
+    }
+    if (activeSession.value === session) activateEditor(tab)
+  }
+
+  function closeEditor(tab: EditorTab) {
+    const index = editors.value.indexOf(tab)
+    if (index < 0 || tab.saving) return
+    editors.value.splice(index, 1)
+    if (activeEditorId.value !== tab.id) return
+    const next = editors.value[index] ?? editors.value[index - 1]
+    if (next) activateEditor(next)
+    else activeEditorId.value = null
+  }
+
+  function toggleSplit(direction: SplitDirection) {
+    activeEditorId.value = null
+    if (split.value === direction) {
+      split.value = null
+      panes.value = []
+      return
+    }
+    const active = activeSessionId.value
+    if (!active || sessions.value.length < 2) return
+    const count = direction === 'grid' ? 4 : 2
+    const ids = sessions.value.map(item => item.sessionId)
+    const start = ids.indexOf(active)
+    const candidates = [...panes.value, ...ids.slice(start), ...ids.slice(0, start)]
+    const visible = [...new Set(candidates)].slice(0, count)
+    if (!visible.includes(active)) visible[visible.length - 1] = active
+    panes.value = visible
+    split.value = direction
+  }
+
+  watch(activeSessionId, (id, previous) => {
+    const file = editors.value.find(tab => tab.id === activeEditorId.value)
+    if (file && file.session !== activeSession.value) activeEditorId.value = null
+    if (!id || !split.value || panes.value.includes(id)) return
+    if (split.value === 'grid' && panes.value.length < 4) {
+      panes.value.push(id)
+      return
+    }
+    const index = panes.value.indexOf(previous ?? '')
+    panes.value[index < 0 ? 0 : index] = id
+  }, { flush: 'sync' })
+
+  async function loadFromStorage() {
     try {
-      const savedConnections = localStorage.getItem(STORAGE_KEYS.connections)
       const savedSettings = localStorage.getItem(STORAGE_KEYS.settings)
       const savedLayout = localStorage.getItem(STORAGE_KEYS.layout)
 
-      if (savedConnections) {
-        connections.value = JSON.parse(savedConnections)
-      }
+      await restoreConnections()
       if (savedSettings) {
         const settings = JSON.parse(savedSettings)
+        keyFiles.value = Array.isArray(settings.keyFiles) ? settings.keyFiles.filter((path: unknown) => typeof path === 'string') : []
+        copySelection.value = settings.copySelection === true
+        pasteRight.value = settings.pasteRight === true
         encoding.value = settings.encoding || 'utf-8'
         theme.value = settings.theme || 'system'
         density.value = settings.density || 'comfortable'
@@ -167,44 +294,61 @@ export const useAppStore = defineStore('app', () => {
       if (savedLayout) {
         const layout = JSON.parse(savedLayout)
         showHostRail.value = layout.showHostRail !== false
+        if (Number.isFinite(layout.railWidth)) railWidth.value = Math.max(184, Math.min(360, layout.railWidth))
         idleContextDockOpen.value = layout.showContextDock === true
         if (['sftp', 'forward', 'mcp'].includes(layout.contextDockTab)) contextDockTab.value = layout.contextDockTab
         if (typeof layout.contextDockWidth === 'number' && layout.contextDockWidth > 0) {
           contextDockWidth.value = layout.contextDockWidth
         }
-        if (Array.isArray(layout.lastWorkspace)) lastWorkspace.value = layout.lastWorkspace
+        lastWorkspace.value = readWorkspace(layout.lastWorkspace)
       }
       startupWorkspace.value = lastWorkspace.value.slice()
       applyTheme(theme.value)
       applyDensity(density.value)
-    } catch (e) {
-      console.error('Failed to load from storage:', e)
+    } catch {
+      console.error('Failed to load from storage')
     }
   }
 
   // 保存到本地存储
   function saveToStorage() {
     try {
-      localStorage.setItem(STORAGE_KEYS.connections, JSON.stringify(connections.value))
+      persistConnections()
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify({
         encoding: encoding.value,
+        keyFiles: keyFiles.value,
+        copySelection: copySelection.value,
+        pasteRight: pasteRight.value,
         theme: theme.value,
         density: density.value,
         followTerminalCwd: followTerminalCwd.value,
         showSftpDotfiles: showSftpDotfiles.value,
         sftpConflict: sftpConflict.value,
-        sftpDualPane: sftpDualPane.value,
-        sftpLocalPath: sftpLocalPath.value,
+        sftpDualPane: defaultDual.value,
+        sftpLocalPath: defaultLocalPath.value,
       }))
+      saveLayout()
+    } catch {
+      console.error('Failed to save to storage')
+    }
+  }
+
+  function saveLayout() {
+    try {
+      if (sessions.value.length) {
+        lastWorkspace.value = sessions.value.map(session =>
+          workspaceEntry(session, activeSessionId.value, split.value, panes.value))
+      }
       localStorage.setItem(STORAGE_KEYS.layout, JSON.stringify({
         showHostRail: showHostRail.value,
+        railWidth: railWidth.value,
         showContextDock: idleContextDockOpen.value,
-        contextDockTab: contextDockTab.value,
-        contextDockWidth: contextDockWidth.value,
+        contextDockTab: defaultTab.value,
+        contextDockWidth: defaultWidth.value,
         lastWorkspace: lastWorkspace.value,
       }))
-    } catch (e) {
-      console.error('Failed to save to storage:', e)
+    } catch {
+      console.error('Failed to save to storage')
     }
   }
 
@@ -226,31 +370,6 @@ export const useAppStore = defineStore('app', () => {
 
   function setTheme(value: AppTheme) {
     applyTheme(value)
-    saveToStorage()
-  }
-
-  // 添加或更新连接配置
-  function saveConnection(config: ConnectionConfig) {
-    rememberKeyPassphrase(config)
-    const { keyPassphrase: _keyPassphrase, ...saved } = config
-    const index = connections.value.findIndex(c => c.id === config.id)
-    if (index >= 0) {
-      const { forwardRules, sftpBookmarks } = connections.value[index]
-      connections.value[index] = { ...saved, forwardRules, sftpBookmarks }
-    } else {
-      connections.value.unshift(saved)
-    }
-    selectedConnectionId.value = config.id
-    saveToStorage()
-  }
-
-  // 删除连接配置
-  function deleteConnection(id: string) {
-    forgetKeyPassphrase(id)
-    connections.value = connections.value.filter(c => c.id !== id)
-    if (selectedConnectionId.value === id) {
-      selectedConnectionId.value = null
-    }
     saveToStorage()
   }
 
@@ -280,6 +399,7 @@ export const useAppStore = defineStore('app', () => {
       rule.error = undefined
     }
     delete terminalCwd.value[previousId]
+    panes.value = panes.value.map(id => id === previousId ? sessionId : id)
     session.sessionId = sessionId
     session.sftpItems = []
     session.sftpLoaded = false
@@ -292,13 +412,23 @@ export const useAppStore = defineStore('app', () => {
   function removeSession(sessionId: string) {
     const index = sessions.value.findIndex(s => s.sessionId === sessionId)
     if (index < 0) return
+    if (panes.value.includes(sessionId)) {
+      panes.value = panes.value.filter(id => id !== sessionId)
+      if (panes.value.length < 2) {
+        split.value = null
+        panes.value = []
+      } else if (panes.value.length === 2) split.value = 'columns'
+    }
+    const closed = sessions.value[index]
+    editors.value = editors.value.filter(file => file.session !== closed || file.modified || file.saving)
+    if (!editors.value.some(file => file.id === activeEditorId.value)) activeEditorId.value = null
     sessions.value.splice(index, 1)
     // 移除关联的转发规则
     removeSessionForwards(sessionId)
     delete terminalCwd.value[sessionId]
     
     if (activeSessionId.value === sessionId) {
-      activeSessionId.value = (sessions.value[index] ?? sessions.value[index - 1])?.sessionId ?? null
+      activeSessionId.value = panes.value[0] ?? (sessions.value[index] ?? sessions.value[index - 1])?.sessionId ?? null
     }
     saveToStorage()
   }
@@ -454,16 +584,13 @@ export const useAppStore = defineStore('app', () => {
     terminalCwd.value = { ...terminalCwd.value, [sessionId]: path }
   }
 
-  // 让「上次工作区」始终反映当前打开的会话，便于下次启动一键恢复。
-  // 只监听「会话标识」而不是整个 sessions，避免 SFTP 每次列目录都写 localStorage。
+  // 拖动侧栏时不持续写盘，宽度在松手时由 ContextDock 保存。
   watch(
-    () => sessions.value.map((s) => `${s.configId}\u0000${s.label}`).join('\n'),
+    () => [activeSessionId.value, split.value, ...panes.value, ...sessions.value.flatMap(s =>
+      [s.configId, s.label, s.pinned, s.contextDockOpen, s.dockTab, s.dualPane])],
     () => {
-      lastWorkspace.value = sessions.value.map((s) => ({
-        configId: s.configId,
-        label: s.label,
-      }))
-      saveToStorage()
+      if (!sessions.value.length) lastWorkspace.value = []
+      saveLayout()
     },
   )
 
@@ -471,6 +598,8 @@ export const useAppStore = defineStore('app', () => {
     // State
     connections,
     selectedConnectionId,
+    railMode, railWidth, split, panes, toggleSplit, splitDirections, credentialWarning,
+    editors, activeEditorId, editorVisible, activateEditor, openEditor, closeEditor,
     sessions,
     activeSessionId,
     forwards,
@@ -480,7 +609,7 @@ export const useAppStore = defineStore('app', () => {
     contextDockTab,
     contextDockWidth,
     showCommandPalette,
-    showSettings,
+    showSettings, keyFiles, copySelection, pasteRight,
     showSshImport,
     theme,
     density,

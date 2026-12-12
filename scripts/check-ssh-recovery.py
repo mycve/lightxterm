@@ -177,14 +177,14 @@ class DevTools:
         return eventually(lambda: self.evaluate(expression), description)
 
 
-async def debugger_target(port):
+async def debugger_target(port, exclude=None):
     def read():
         with urlopen(f"http://{HOST}:{port}/json/list", timeout=1) as response:
             return json.load(response)
 
     with suppress(OSError):
         tabs = await asyncio.to_thread(read)
-        return next((tab["webSocketDebuggerUrl"] for tab in tabs if "localhost:1420" in tab["url"]), None)
+        return next((tab["webSocketDebuggerUrl"] for tab in tabs if "localhost:1420" in tab["url"] and tab["webSocketDebuggerUrl"] != exclude), None)
 
 
 async def forwarded(port, message):
@@ -228,15 +228,54 @@ async def drop_files(cdp, *paths):
     await cdp.evaluate("window.__TAURI__.event.emit('tauri://drag-drop', window.fixtureDrop).then(() => true)")
 
 
-async def verify(cdp, link, echo_port):
+async def verify_snippets(cdp):
+    await cdp.evaluate(f"{APP}.railMode = 'snippets'; true")
+    await cdp.wait("!!document.querySelector('.host-rail textarea')", "Snippet view missing")
+    snippets = "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('snippets')"
+    assert await cdp.evaluate(f"{snippets}.save('sample-label', 'sample-body', true)")
+    try:
+        assert await cdp.evaluate("!JSON.stringify(localStorage).includes('sample-')")
+        await cdp.evaluate("location.reload(); true")
+        await cdp.wait("!!document.querySelector('.rail-search-input')", "Workbench did not reload")
+        await cdp.evaluate(f"{APP}.railMode = 'snippets'; true")
+        await cdp.wait(f"{snippets}?.items[0]?.text === 'sample-body'", "Snippet was not restored")
+        await cdp.evaluate(f"{snippets}.remove({snippets}.items[0]).then(() => true)")
+        assert await cdp.evaluate("localStorage.lightxterm_snippet_ids === '[]'")
+    finally:
+        await cdp.evaluate(f"{APP}.railMode = 'hosts'; true")
+    print("Snippet restored from credential store after reload and removed", flush=True)
+
+
+async def verify_terminal_window(cdp, debug_port, main_url):
+    await cdp.wait("document.querySelector('.terminal-output').textContent.includes('recovery-fixture-ready')", "Missing terminal output")
+    await cdp.evaluate("document.querySelector('.tab-item').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true})); true")
+    await cdp.evaluate("document.querySelector('.tab-context-menu button').click(); true")
+    url = await eventually(lambda: debugger_target(debug_port, main_url), "Detached window did not start")
+    async with websockets.connect(url) as ws:
+        child = DevTools(ws)
+        await child.wait("document.querySelector('.xterm')?.textContent.includes('recovery-fixture-ready')", "Missing detached terminal snapshot")
+        await child.command("Input.insertText", {"text": "window-fixture"})
+        await cdp.wait("document.querySelector('.terminal-output').textContent.includes('window-fixture')", "Detached input did not reach the same shell")
+    await cdp.evaluate("document.querySelector('.window-return').click(); true")
+    await cdp.wait(f"!{APP}.activeSession.detached", "Terminal did not return")
+    print("Detached window kept the shell and restored its terminal", flush=True)
+
+
+async def verify(cdp, link, echo_port, debug_port, main_url):
     local_port = unused_port()
     host = {"id": "fixture", "name": "Recovery fixture", "host": HOST, "port": link.port, "user": "fixture",
             "authType": "password", "password": "fixture-only-password", "autoReconnect": True}
     await cdp.wait("!!document.querySelector('.host-rail')", "Desktop workbench did not load")
-    await cdp.evaluate(f"{APP}.saveConnection({json.dumps(host)}); true")
+    assert await cdp.evaluate(f"{APP}.connections.length === 0"), "Expected an isolated test profile"
+    await verify_snippets(cdp)
+    await cdp.evaluate(f"localStorage.setItem('lightxterm_connections', JSON.stringify([{json.dumps(host)}])); true")
+    await cdp.evaluate(f"{APP}.loadFromStorage().then(() => true)")
+    assert await cdp.evaluate("!localStorage.lightxterm_connections.includes('fixture-only-password')")
+    await cdp.evaluate(f"{APP}.loadFromStorage().then(() => true)")
     await cdp.evaluate("document.querySelector('.rail-host').click(); true")
     await trust(cdp, host["name"])
     first_id = await cdp.wait(f"{APP}.activeSession?.status === 'connected' && {APP}.activeSessionId", "Initial SSH login failed")
+    await verify_terminal_window(cdp, debug_port, main_url)
     await cdp.evaluate(f"{APP}.openContextDock('forward'); true")
     await cdp.evaluate(f""" {{
         for (const [name, value] of [['Local Port', {local_port}], ['Remote Port', {echo_port}]]) {{
@@ -280,7 +319,7 @@ async def verify_workspace_tools(cdp, gateway_port, target_port, fixture):
     gateway = {**credentials, "id": "gateway", "name": "Gateway fixture", "host": HOST, "port": gateway_port, "group": "Gateways"}
     target = {**credentials, "id": "target", "name": "Private fixture", "host": TARGET_HOST, "port": target_port,
               "group": "Lab", "jumpHostId": gateway["id"]}
-    await cdp.evaluate(f"{APP}.saveConnection({json.dumps(gateway)}); {APP}.saveConnection({json.dumps(target)}); true")
+    await cdp.evaluate(f"{APP}.saveConnection({json.dumps(gateway)}).then(() => {APP}.saveConnection({json.dumps(target)})).then(() => true)")
     group = "[...document.querySelectorAll('.rail-group')].find(item => item.querySelector('.rail-group-name').textContent === 'Lab')"
     await cdp.wait(f"!!({group})", "Host group is missing from the sidebar")
     await cdp.evaluate(f"({group}).click(); true")
@@ -317,11 +356,37 @@ async def verify_workspace_tools(cdp, gateway_port, target_port, fixture):
 
     await eventually(uploaded, "Dragging a file and folder did not upload both through SFTP")
     assert TrackedSftp.peak_writes >= 2, "Independent SFTP transfers did not overlap on the server"
+    await verify_editors(cdp, remote)
     await verify_sftp_tools(cdp, fixture, remote, dropped_file, dropped_directory)
     local = await verify_sftp_panes(cdp, fixture, remote)
     await verify_sync_preview(cdp, local, remote)
     await verify_paused_transfers(cdp, local, remote)
     print("Host grouping, both host key prompts, jump-host SSH, terminal find, and SFTP file/folder drop passed", flush=True)
+
+
+async def verify_editors(cdp, remote):
+    for index, name in enumerate(["permission.txt", "dropped file.txt"], start=1):
+        selector = f"[...document.querySelectorAll('.sftp-name-text')].find(el => el.textContent === {json.dumps(name)})"
+        await cdp.wait(f"!!({selector})", "Remote file was not listed")
+        await cdp.evaluate(f"({selector}).dispatchEvent(new MouseEvent('dblclick', {{bubbles:true}})); true")
+        await cdp.wait(f"document.querySelectorAll('.ace_editor').length === {index}", "Editor did not open")
+        await cdp.wait("document.activeElement.classList.contains('ace_text-input')", "Editor did not focus")
+        await cdp.command("Input.insertText", {"text": f"draft-{index}"})
+        await cdp.wait(f"{APP}.editors[{index-1}].modified", "Draft not marked as modified")
+    await cdp.evaluate("document.querySelector('.file-tab').click(); true")
+    await cdp.wait(f"{APP}.activeEditorId === {APP}.editors[0].id", "Could not switch editor")
+    await cdp.evaluate("document.querySelector('.editor-workspace .editor-footer .arco-btn-primary').click(); true")
+    await cdp.wait(f"!{APP}.editors[0].modified", "First editor did not save")
+    assert "draft-1" in (remote / "permission.txt").read_text(encoding="utf-8")
+    assert (remote / "dropped file.txt").read_text(encoding="utf-8") == "drop-file-content"
+    await cdp.evaluate("document.querySelector('.file-tab .tab-close').click(); true")
+    await cdp.wait(f"{APP}.editors.length === 1 && {APP}.editors[0].modified", "Other draft lost")
+    await cdp.evaluate("document.querySelector('.file-tab .tab-close').click(); true")
+    confirm = "[...document.querySelectorAll('.arco-modal-footer .arco-btn-primary')].find(button => button.offsetWidth > 0)"
+    await cdp.wait(f"!!({confirm})", "Missing discard confirmation")
+    await cdp.evaluate(f"({confirm}).click(); true")
+    await cdp.wait(f"!{APP}.editors.length", "Discard did not close editor")
+    print("Independent remote drafts, save and discard passed", flush=True)
 
 
 async def verify_sftp_tools(cdp, fixture, remote, dropped_file, dropped_directory):
@@ -609,6 +674,37 @@ async def verify_paused_transfers(cdp, local, remote):
     print("Native upload and download paused mid-transfer, kept their progress, and resumed in the same tasks", flush=True)
 
 
+async def verify_layout_restore(cdp):
+    await cdp.evaluate(f"""(() => {{
+        const app = {APP}
+        app.openContextDock('mcp')
+        app.activeSession.pinned = true
+        app.contextDockWidth = 447
+        return new Promise(resolve => window.dispatchEvent(new CustomEvent('lightxterm-connect', {{
+            detail: {{ config: app.connections.find(host => host.id === 'target'),
+                      label: 'second fixture', respond: task => task.then(result => resolve(result.status)) }}
+        }})))
+    }})()""")
+    await cdp.wait(f"{APP}.sessions.length === 2", "Second fixture did not connect")
+    await cdp.evaluate(f"{APP}.toggleSplit('rows'); true")
+    await cdp.wait("JSON.parse(localStorage.lightxterm_layout).lastWorkspace[1]?.pane === 0", "Pane order missing")
+    await cdp.evaluate("location.reload(); true")
+    await cdp.wait("!!document.querySelector('.workspace-restore-actions')", "Restore action missing")
+    assert await cdp.evaluate(f"{APP}.sessions.length === 0")
+    await cdp.evaluate("document.querySelector('.workspace-restore-actions button').click(); true")
+    await cdp.wait(f"{APP}.split === 'rows' && {APP}.sessions.every(s => s.status === 'connected')",
+                   "Manual restore did not reopen the split")
+    assert await cdp.evaluate(f"""(() => {{
+        const app = {APP}
+        const [first, second] = app.sessions
+        return app.activeSession === second && app.panes[0] === second.sessionId &&
+            app.panes[1] === first.sessionId && !app.showContextDock && !second.pinned &&
+            first.pinned && first.contextDockOpen && first.dockTab === 'mcp' &&
+            first.dockWidth === 447 && !first.mcpUrl
+    }})()""")
+    print("Manual workspace restore kept pane order, focus, pin and independent docks", flush=True)
+
+
 async def main():
     root = Path(__file__).resolve().parents[1]
     executable = root / "src-tauri" / "target" / "debug" / "lightxterm.exe"
@@ -655,8 +751,22 @@ async def main():
                         url = await eventually(lambda: debugger_target(debug_port), "WebView2 devtools did not start")
                         async with websockets.connect(url) as ws:
                             cdp = DevTools(ws)
-                            await verify(cdp, link, SshServer.echo_port)
-                            await verify_workspace_tools(cdp, ssh.get_port(), target.get_port(), fixture)
+                            try:
+                                await verify(cdp, link, SshServer.echo_port, debug_port, url)
+                                await verify_workspace_tools(cdp, ssh.get_port(), target.get_port(), fixture)
+                                await verify_layout_restore(cdp)
+                                assert await cdp.evaluate("!localStorage.lightxterm_connections.includes('fixture-only-password')")
+                            finally:
+                                await cdp.evaluate(f"""
+                                    document.querySelector('#app')?.__vue_app__ && Promise.all(
+                                        {APP}.connections
+                                            .filter(c => ['fixture', 'gateway', 'target'].includes(c.id)
+                                                && c.password === 'fixture-only-password' && c.credentialId)
+                                            .map(c => window.__TAURI__.core.invoke('credential', {{
+                                                id: c.credentialId, action: 'delete'
+                                            }}))
+                                    )
+                                """)
                     except Exception:
                         print(log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
                         raise

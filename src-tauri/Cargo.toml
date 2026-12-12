@@ -38,6 +38,7 @@ semver = "1"
 sha2 = "0.10"
 socket2 = { version = "0.6", features = ["all"] }
 zeroize = "1"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 ssh2 = { version = "0.9.7", features = ["openssl-on-win32", "vendored-openssl"] }

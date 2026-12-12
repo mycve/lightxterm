@@ -84,10 +84,12 @@ async function handleImport() {
   importing.value = true
   try {
     for (const { host } of picked) {
-      store.saveConnection(buildConnectionFromSshHost(host, t('sshImport.importedNote')))
+      await store.saveConnection(buildConnectionFromSshHost(host, t('sshImport.importedNote')))
     }
     Message.success(t('sshImport.imported', { count: picked.length }))
     visible.value = false
+  } catch {
+    Message.error(t('common.error'))
   } finally {
     importing.value = false
   }

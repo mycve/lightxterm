@@ -5,6 +5,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import { useAppStore, type ConnectionConfig } from '@/stores/app'
+import { createTerminalView } from './terminalWindow'
+import { copyText } from '@/utils/clipboard'
 import { emitCwdChange, extractCwd } from '@/utils/cwd'
 import { describeSshError, getJumpHost, sshErrorDetail, trustedHostKey, withKeyPassphrase } from '@/utils/sshCredentials'
 import { restoreForwards } from '@/utils/sshForwards'
@@ -34,6 +36,7 @@ interface TerminalSession {
   fitAddon: FitAddon
   searchAddon?: SearchAddon
   container: HTMLElement
+  view?: ReturnType<typeof createTerminalView>
 }
 
 interface JumpOptions {
@@ -213,7 +216,9 @@ export function useTerminal() {
   // 初始化 Shell 输出监听
   function writeShellOutput({ id, data }: ShellOutputEvent) {
     if (!store.sessions.some(s => s.sessionId === id)) return
-    terminalSessions.get(id)?.terminal.write(data)
+    const target = terminalSessions.get(id)
+    target?.terminal.write(data)
+    target?.view?.write(data)
 
     const previousTail = cwdTailBySession.get(id) || ''
     const buffer = previousTail + data
@@ -257,7 +262,7 @@ export function useTerminal() {
         session.terminal.writeln('\x1b[31m═══════════════════════════════════════\x1b[0m')
       }
 
-      if (wasConnected && (sessionInfo.mcpUrl || (event.retryable && getSessionConfig(event.id)?.autoReconnect))) {
+      if (wasConnected && ((sessionInfo.mcpUrl && sessionInfo.mcpReconnect !== false) || (event.retryable && getSessionConfig(event.id)?.autoReconnect))) {
         void recover(event.id)
         return
       }
@@ -274,8 +279,7 @@ export function useTerminal() {
     if (resizeObserver) return // 避免重复初始化
 
     resizeHandler = () => {
-      const activeId = store.activeSessionId
-      if (activeId) void syncSize(activeId)
+      for (const id of visibleIds()) void syncSize(id)
     }
 
     resizeObservedElement = terminalRef.value
@@ -286,11 +290,13 @@ export function useTerminal() {
 
   /** 只调整已经挂载、可测量的终端。 */
   function fitVisibleSession(session: TerminalSession) {
-    if (session.id !== store.activeSessionId || !session.container.clientWidth || !session.container.clientHeight) return
+    if (session.view || !visibleIds().includes(session.id) || !session.container.clientWidth || !session.container.clientHeight) return
     try {
       if (!isValidTerminalSize(session.fitAddon.proposeDimensions())) return
       session.fitAddon.fit()
       lastGoodSize = { cols: session.terminal.cols, rows: session.terminal.rows }
+      const tab = store.sessions.find(item => item.sessionId === session.id)
+      if (tab) tab.grid = lastGoodSize.cols + ' × ' + lastGoodSize.rows
     } catch (err) {
       console.warn('[Terminal] fit failed:', err)
     }
@@ -319,49 +325,96 @@ export function useTerminal() {
 
     const container = document.createElement('div')
     container.className = 'terminal-instance'
-    // 固定定位填充父容器，确保每个实例都能正确显示滚动条（tmux 等可滚动）
-    container.style.position = 'absolute'
-    container.style.top = '0'
-    container.style.left = '0'
-    container.style.right = '0'
-    container.style.bottom = '0'
+    container.style.position = 'relative'
     container.style.overflow = 'hidden'
-
-    terminal.writeln('LightXTerm Ready')
 
     // 监听输入 - 检查当前 sessionId 是否仍然存在于 terminalSessions
     const session: TerminalSession = { id: sessionId, terminal, fitAddon, container }
+    terminal.onResize(({ cols, rows }) => {
+      if (!session.view || !canSendToShell(session.id)) return
+      const tab = store.sessions.find(item => item.sessionId === session.id)
+      if (tab) tab.grid = cols + ' × ' + rows
+      void setShellSize(session.id, cols, rows).catch(() => {})
+    })
     terminal.onData((data) => {
-      if (store.activeSessionId !== session.id || !canSendToShell(session.id)) return
+      if (session.view || store.activeSessionId !== session.id || !canSendToShell(session.id)) return
       sendShellInput(session.id, data).catch(err => console.warn('[Terminal] 发送输入失败:', err))
+    })
+    container.addEventListener('pointerdown', () => store.switchSession(session.id), true)
+    container.addEventListener('focusin', () => store.switchSession(session.id))
+    container.addEventListener('mouseup', event => {
+      if (!store.copySelection || event.button !== 0 || !terminal.hasSelection()) return
+      void copyText(terminal.getSelection()).catch(() => Message.error(t('message.copyFailed')))
+    })
+    container.addEventListener('contextmenu', async event => {
+      if (!store.pasteRight || !canSendToShell(session.id)) return
+      event.preventDefault()
+      const target = session.id
+      try {
+        const text = await navigator.clipboard.readText()
+        if (session.id === target && store.activeSessionId === target && canSendToShell(target)) terminal.paste(text)
+      } catch {
+        Message.error(t('common.error'))
+      }
     })
     terminalSessions.set(sessionId, session)
     
     return session
   }
 
-  // 挂载终端到容器
-  function mountTerminal(sessionId: string) {
-    if (!terminalRef.value || store.activeSessionId !== sessionId) return
-
-    // 隐藏所有其他终端
-    terminalSessions.forEach((session, id) => {
-      if (id !== sessionId) {
-        session.container.style.display = 'none'
+  async function toggleWindow(id: string) {
+    const session = terminalSessions.get(id)
+    const tab = store.sessions.find(item => item.sessionId === id)
+    if (!session || !tab) return
+    try {
+      if (session.view) {
+        await session.view.close()
+        return
       }
-    })
-
-    const session = getOrCreateSession(sessionId)
-    
-    // 添加到容器
-    if (!session.container.parentElement) {
-      terminalRef.value.appendChild(session.container)
+      const view = createTerminalView(session.terminal, () => {
+        session.view = undefined
+        tab.detached = false
+        if (store.activeSessionId === session.id) mountTerminal(session.id)
+      }, text => {
+        if (canSendToShell(session.id)) void sendShellInput(session.id, text).catch(() => {})
+      })
+      session.view = view
+      tab.detached = true
+      await view.opened
+    } catch {
+      Message.error(t('common.error'))
     }
-    
-    session.container.style.display = 'block'
-    if (!session.terminal.element) session.terminal.open(session.container)
-    void syncSize(sessionId)
-    session.terminal.focus()
+  }
+
+  function visibleIds() {
+    if (store.split) return store.panes
+    return store.activeSessionId ? [store.activeSessionId] : []
+  }
+
+  function mountTerminal(sessionId: string) {
+    const root = terminalRef.value
+    if (!root || store.activeSessionId !== sessionId) return
+    const visible = visibleIds()
+    for (const [id, session] of terminalSessions) {
+      if (!visible.includes(id)) session.container.style.display = 'none'
+    }
+    for (const [index, id] of visible.entries()) {
+      const session = getOrCreateSession(id)
+      const { container, terminal } = session
+      if (!container.parentElement) root.appendChild(container)
+      container.style.display = 'block'
+      if (store.split === 'grid') {
+        const row = Math.floor(index / 2) + 1
+        const column = index % 2 + 1
+        container.style.gridArea = visible.length === 3 && index === 2 ? '2 / 1 / 3 / 3' : row + ' / ' + column
+      } else {
+        container.style.gridArea = store.split === 'rows' ? (index + 1) + ' / 1' : '1 / ' + (index + 1)
+      }
+      container.classList.toggle('focused', id === sessionId)
+      if (!terminal.element) terminal.open(container)
+      void syncSize(id)
+    }
+    if (!store.editorVisible) focusTerminal(sessionId)
   }
 
   // 连接 SSH
@@ -431,9 +484,10 @@ export function useTerminal() {
     preferredLabel?: string,
     activate = true,
     jump?: JumpOptions,
-  ): Promise<{ fingerprint: string; jumpFingerprint: boolean } | void> {
+  ): Promise<{ fingerprint: string; jumpFingerprint: boolean } | { sessionId: string }> {
     await shellListenersReady
     const sessionId = crypto.randomUUID()
+    const started = performance.now()
     const result = await registerConnection(sessionId, config, skipFingerprintCheck, jump)
 
     // 如果有指纹且未跳过检查，返回供确认（首次连接）
@@ -478,14 +532,21 @@ export function useTerminal() {
       throw error
     }
 
-    const status = store.sessions.find(session => session.sessionId === sessionId)?.status
-    if (status !== 'connecting') {
+    const tab = store.sessions.find(session => session.sessionId === sessionId)
+    if (tab?.status !== 'connecting') {
       throw new Error(t('terminal.disconnected'))
     }
+    tab.connectMs = Math.round(performance.now() - started)
     store.updateSessionStatus(sessionId, 'connected')
+    const host = store.connections.find(item => item.id === config.id)
+    if (host) {
+      host.lastUsed = Date.now()
+      store.saveToStorage()
+    }
     void restoreForwards(store, sessionId)
 
     void syncSize(sessionId)
+    return { sessionId }
   }
 
   function getSessionConfig(sessionId: string) {
@@ -518,6 +579,7 @@ export function useTerminal() {
     try {
       await shellListenersReady
       if (!isCurrent()) return
+      const started = performance.now()
       const result = await registerConnection(nextId, config, true)
       if (result.fingerprint) throw new Error(result.jump_fingerprint ? 'ssh_jump:ssh_host_key_unavailable' : 'ssh_host_key_unavailable')
       if (!isCurrent()) return
@@ -538,6 +600,7 @@ export function useTerminal() {
 
       const terminal = terminalSessions.get(sessionId)
       if (terminal) {
+        void terminal.view?.close().catch(() => {})
         terminalSessions.delete(sessionId)
         terminal.id = nextId
         terminalSessions.set(nextId, terminal)
@@ -549,6 +612,7 @@ export function useTerminal() {
       sessionConfigs.set(nextId, { ...config })
       cwdTailBySession.delete(sessionId)
       lastCwdBySession.delete(sessionId)
+      previous.connectMs = Math.round(performance.now() - started)
       store.replaceSessionConnection(sessionId, nextId)
       writeShellOutput({ id: nextId, data: candidate.output })
       committed = true
@@ -581,7 +645,7 @@ export function useTerminal() {
     recoveryJobs.set(sessionId, job)
     reconnectingSessions.add(sessionId)
     let lastError: unknown
-    const mcpEnabled = () => !!store.sessions.find(item => item.sessionId === sessionId)?.mcpUrl
+    const mcpEnabled = () => store.sessions.some(item => item.sessionId === sessionId && !!item.mcpUrl && item.mcpReconnect !== false)
     try {
       for (let attempt = 0; ; attempt++) {
         if (attempt >= RECOVERY_DELAYS.length && !mcpEnabled()) break
@@ -607,7 +671,15 @@ export function useTerminal() {
 
   // 断开连接
   async function disconnect(sessionId: string) {
-    const mcpTabId = store.sessions.find(item => item.sessionId === sessionId)?.mcpTabId
+    const session = store.sessions.find(item => item.sessionId === sessionId)
+    if (!session) return
+    const draft = store.editors.find(file => file.session === session && (file.modified || file.saving))
+    if (draft) {
+      store.activateEditor(draft)
+      Message.warning(t('workbench.closeDraft'))
+      return
+    }
+    const mcpTabId = session.mcpTabId
     recoveryJobs.get(sessionId)?.abort()
     disposeTerminalSession(sessionId)
     store.removeSession(sessionId)
@@ -619,6 +691,7 @@ export function useTerminal() {
   function disposeTerminalSession(sessionId: string) {
     const session = terminalSessions.get(sessionId)
     if (session) {
+      void session.view?.close().catch(() => {})
       session.container.remove()
       session.terminal.dispose()
       terminalSessions.delete(sessionId)
@@ -648,6 +721,7 @@ export function useTerminal() {
   function destroyTerminal() {
     recoveryJobs.forEach(job => job.abort())
     terminalSessions.forEach((session) => {
+      void session.view?.close().catch(() => {})
       session.terminal.dispose()
     })
     terminalSessions.clear()
@@ -683,6 +757,15 @@ export function useTerminal() {
   }
 
   return {
+    toggleWindow,
+    insertSnippet(text: string) {
+      const id = store.activeSessionId
+      if (!id || !canSendToShell(id)) return
+      store.activeEditorId = null
+      const terminal = terminalSessions.get(id)?.terminal
+      terminal?.paste(text)
+      terminal?.focus()
+    },
     terminalRef,
     initTerminal,
     findInTerminal,

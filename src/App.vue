@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
-import { Layout, LayoutHeader, LayoutContent, Card } from '@arco-design/web-vue'
+import { onMounted, onUnmounted, watch } from 'vue'
+import { Layout, LayoutHeader, LayoutContent } from '@arco-design/web-vue'
 import { useAppStore } from '@/stores/app'
 import { onSshMcpActivity } from '@/api/tauri'
 
 // 组件
+import ActivityRail from '@/components/ActivityRail.vue'
+import WorkspaceStatus from '@/components/WorkspaceStatus.vue'
 import TopBar from '@/components/TopBar.vue'
 import HostRail from '@/components/HostRail.vue'
 import ContextDock from '@/components/ContextDock.vue'
 import TerminalPanel from '@/components/TerminalPanel.vue'
 import ConnectionModal from '@/components/ConnectionModal.vue'
-import EditorModal from '@/components/EditorModal.vue'
+import EditorWorkspace from '@/components/EditorWorkspace.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import ImportSshConfigModal from '@/components/ImportSshConfigModal.vue'
@@ -19,9 +21,20 @@ const store = useAppStore()
 let unsubscribeMcp: (() => void) | undefined
 let disposed = false
 
-// 从本地存储恢复状态
+let systemTheme: MediaQueryList | undefined
+
+function syncComponentTheme() {
+  const dark = store.theme === 'night' || store.theme === 'slate'
+    || (store.theme === 'system' && systemTheme?.matches)
+  if (dark) document.body.setAttribute('arco-theme', 'dark')
+  else document.body.removeAttribute('arco-theme')
+}
+
+watch(() => store.theme, syncComponentTheme)
 onMounted(() => {
-  store.loadFromStorage()
+  systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+  systemTheme.addEventListener('change', syncComponentTheme)
+  syncComponentTheme()
   void onSshMcpActivity(store.recordMcpActivity).then(unsubscribe => {
     if (disposed) unsubscribe()
     else unsubscribeMcp = unsubscribe
@@ -29,6 +42,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  systemTheme?.removeEventListener('change', syncComponentTheme)
   disposed = true
   unsubscribeMcp?.()
 })
@@ -43,20 +57,20 @@ onUnmounted(() => {
 
     <!-- 三区工作台：主机栏 | 终端 | 上下文面板 -->
     <LayoutContent class="workspace">
+      <ActivityRail />
       <HostRail v-if="store.showHostRail" />
 
       <main class="workspace-main">
-        <Card class="panel terminal-card" :bordered="false">
-          <TerminalPanel />
-        </Card>
+        <TerminalPanel />
+        <EditorWorkspace />
       </main>
 
       <ContextDock v-if="store.showContextDock" />
     </LayoutContent>
+    <WorkspaceStatus />
 
     <!-- 弹窗 / 浮层 -->
     <ConnectionModal />
-    <EditorModal />
     <CommandPalette />
     <SettingsModal />
     <ImportSshConfigModal />
@@ -105,34 +119,13 @@ body {
 }
 
 .workspace-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px;
-}
-
-.panel {
-  border-radius: 12px;
-  background: var(--panel-bg);
-  backdrop-filter: blur(20px);
-  box-shadow: 0 4px 24px var(--panel-shadow);
+  background: var(--terminal-bg);
   overflow: hidden;
-  /* 去掉叠加的内边距和描边，把空间还给终端 */
-  padding: 0;
-  border: none;
-}
-
-.panel :deep(.arco-card-body) {
-  padding: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.terminal-card {
-  flex: 1;
-  min-height: 0;
 }
 </style>

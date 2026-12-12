@@ -1,9 +1,9 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Message } from '@arco-design/web-vue'
-import { useAppStore, type WorkspaceEntry } from '@/stores/app'
+import { useAppStore, type Session, type WorkspaceEntry } from '@/stores/app'
 import { requestConnection, type ConnectionOutcome } from '@/utils/connectionRequest'
-import { restorableEntries } from '@/utils/workspace'
+import { restorableEntries, restoredLayout, restoreTab } from '@/utils/workspace'
 
 interface RestoreItem {
   entry: WorkspaceEntry
@@ -12,6 +12,7 @@ interface RestoreItem {
 }
 
 interface RestoreRun {
+  tabs: WeakMap<Session, WorkspaceEntry>
   items: RestoreItem[]
   running: boolean
   stopping: boolean
@@ -45,6 +46,7 @@ export function useWorkspaceRestore() {
     if (running.value || !restorable.value.length) return
 
     restoreRun.value = {
+      tabs: restoreRun.value?.tabs ?? new WeakMap(),
       items: restorable.value.map(entry => ({ entry, status: 'waiting' })),
       running: true,
       stopping: false,
@@ -67,11 +69,31 @@ export function useWorkspaceRestore() {
         item.status = 'connecting'
         const result = await requestConnection(config, item.entry.label, true)
         item.status = result.status
+        if (result.status === 'connected') {
+          const session = store.sessions.find(tab => tab.sessionId === result.sessionId)
+          if (session) {
+            restoreTab(session, item.entry)
+            run.tabs.set(session, item.entry)
+          }
+        }
         if (result.status === 'failed') item.error = result.error
         if (result.status === 'cancelled') break
       }
     } finally {
       run.running = false
+    }
+
+    // 只重排本次恢复（含重试）的标签，保留用户已打开的工作区。
+    const tabs = new Map<Session, WorkspaceEntry>()
+    for (const session of store.sessions) {
+      const entry = run.tabs.get(session)
+      if (entry) tabs.set(session, entry)
+    }
+    if (tabs.size && tabs.size === store.sessions.length && !store.editorVisible) {
+      const layout = restoredLayout(tabs)
+      store.split = layout.split
+      store.panes = layout.panes
+      if (layout.active) store.activeSessionId = layout.active
     }
 
     if (completed.value === run.items.length) {

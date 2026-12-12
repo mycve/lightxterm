@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Plus, ArrowDownToLine, ChevronDown, ChevronRight, Star } from '@lucide/vue'
+import SnippetList from './SnippetList.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -19,23 +21,100 @@ const contextMenu = ref({
 
 const filteredHosts = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return store.connections
+  let source = store.connections
+  if (store.railMode === 'favorites') source = source.filter(host => host.favorite)
+  if (store.railMode === 'recent') source = source.filter(host => host.lastUsed).sort((a, b) => b.lastUsed! - a.lastUsed!)
+  if (!q) return source
   const terms = q.split(/\s+/)
-  return store.connections.filter((conn) => {
+  return source.filter((conn) => {
     const haystack = `${conn.name} ${conn.host} ${conn.user} ${conn.port} ${conn.note ?? ''} ${conn.group ?? ''}`.toLowerCase()
     return terms.every((term) => haystack.includes(term))
   })
 })
 
-const hasGroups = computed(() => store.connections.some(item => item.group))
+let moving: { id: string; startY: number; pointerId: number } | null = null
+const dropTarget = ref<string>()
+let suppressClick = false
+
+function startMove(event: PointerEvent, conn: ConnectionConfig) {
+  suppressClick = false
+  if (event.button !== 0 || store.railMode !== 'hosts') return
+  moving = { id: conn.id, startY: event.clientY, pointerId: event.pointerId }
+  const row = event.currentTarget as HTMLElement
+  row.setPointerCapture(event.pointerId)
+}
+
+function trackMove(event: PointerEvent) {
+  if (!moving || moving.pointerId !== event.pointerId) return
+  if (!suppressClick && Math.abs(event.clientY - moving.startY) < 5) return
+  suppressClick = true
+  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-host]')
+  dropTarget.value = row?.dataset.host
+}
+
+function cancelMove() {
+  moving = null
+  dropTarget.value = undefined
+  suppressClick = false
+}
+
+function finishMove(event: PointerEvent) {
+  if (!moving || moving.pointerId !== event.pointerId) return
+  const source = store.connections.find(item => item.id === moving?.id)
+  const target = store.connections.find(item => item.id === dropTarget.value)
+  moving = null
+  dropTarget.value = undefined
+  if (!target) return
+  if (!source || source === target) return
+  source.group = target.group
+  store.connections.splice(store.connections.indexOf(source), 1)
+  store.connections.splice(store.connections.indexOf(target), 0, source)
+  store.saveToStorage()
+}
+
+function startResize(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+}
+
+function resize(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement
+  if (!handle.hasPointerCapture(event.pointerId)) return
+  const left = handle.parentElement!.getBoundingClientRect().left
+  store.railWidth = Math.min(360, Math.max(184, event.clientX - left))
+}
+
+function toggleFavorite() {
+  const host = contextMenu.value.record
+  if (host) host.favorite = !host.favorite
+  store.saveToStorage()
+  hideContextMenu()
+}
+
+function cloneHost() {
+  const connectionId = contextMenu.value.record?.id
+  hideContextMenu()
+  window.dispatchEvent(new CustomEvent('open-connection-modal', { detail: { connectionId, duplicate: true } }))
+}
+
+const hasGroups = computed(() => store.railMode === 'hosts' && store.connections.some(item => item.group))
 const hostGroups = computed(() => {
   const groups = new Map<string, ConnectionConfig[]>()
   for (const host of filteredHosts.value) {
-    const name = host.group ?? ''
-    if (!groups.has(name)) groups.set(name, [])
-    groups.get(name)?.push(host)
+    const parts = hasGroups.value ? host.group?.split('/').filter(Boolean) ?? [] : []
+    let path = ''
+    for (const part of parts) {
+      path = path ? path + '/' + part : part
+      if (!groups.has(path)) groups.set(path, [])
+    }
+    if (!groups.has(path)) groups.set(path, [])
+    groups.get(path)!.push(host)
   }
-  return [...groups.entries()].sort(([a], [b]) => !a ? 1 : !b ? -1 : a.localeCompare(b))
+  return [...groups.keys()].sort((a, b) => a.localeCompare(b)).flatMap(group => {
+    const parts = group.split('/')
+    if (parts.some((_, index) => index && !isExpanded(parts.slice(0, index).join('/')))) return []
+    return [{ group, hosts: groups.get(group)!, title: parts[parts.length - 1], depth: parts.length - 1 }]
+  })
 })
 
 function isExpanded(group: string) {
@@ -53,7 +132,8 @@ function sessionCount(configId: string): number {
 }
 
 function connect(conn: ConnectionConfig) {
-  void requestConnection(conn)
+  if (!suppressClick) void requestConnection(conn)
+  suppressClick = false
 }
 
 function edit(conn: ConnectionConfig) {
@@ -111,22 +191,25 @@ function handleContextDelete() {
 </script>
 
 <template>
-  <aside class="host-rail" @click="hideContextMenu">
+  <aside class="host-rail" :style="{width: store.railWidth + 'px'}" @click="hideContextMenu">
     <div class="rail-header">
-      <span class="rail-title">{{ t('hostRail.title') }}</span>
-      <div class="rail-header-actions">
+      <span class="rail-title">{{ t('workbench.' + store.railMode) }}</span>
+      <div v-if="store.railMode !== 'snippets'" class="rail-header-actions">
         <button
           class="rail-add"
           type="button"
           :title="t('sshImport.title')"
           @click="store.showSshImport = true"
         >
-          ⇩
+          <ArrowDownToLine :size="15" />
         </button>
-        <button class="rail-add" type="button" :title="t('hostRail.new')" @click="addConnection">＋</button>
+        <button class="rail-add" type="button" :title="t('hostRail.new')" @click="addConnection"><Plus :size="16" /></button>
       </div>
     </div>
 
+    <div class="rail-resizer" @pointerdown="startResize" @pointermove="resize" @lostpointercapture="store.saveToStorage()"></div>
+    <SnippetList v-if="store.railMode === 'snippets'" />
+    <template v-else>
     <div class="rail-search">
       <input
         v-model="search"
@@ -138,17 +221,18 @@ function handleContextDelete() {
     </div>
 
     <div class="rail-list">
-      <template v-for="[group, hosts] in hostGroups" :key="group">
+      <template v-for="{group, hosts, depth, title} in hostGroups" :key="group">
         <button
           v-if="hasGroups"
           type="button"
           class="rail-group"
+          :style="{paddingLeft: 6 + depth * 12 + 'px'}"
           :aria-expanded="isExpanded(group)"
           :disabled="!!search.trim()"
           @click="toggleGroup(group)"
         >
-          <span aria-hidden="true">{{ isExpanded(group) ? '⌄' : '›' }}</span>
-          <span class="rail-group-name">{{ group || t('hostRail.ungrouped') }}</span>
+          <component :is="isExpanded(group) ? ChevronDown : ChevronRight" :size="13" />
+          <span class="rail-group-name">{{ title || t('hostRail.ungrouped') }}</span>
           <span class="rail-group-count">{{ hosts.length }}</span>
         </button>
         <template v-if="isExpanded(group)">
@@ -157,7 +241,12 @@ function handleContextDelete() {
         :key="conn.id"
         type="button"
         class="rail-host"
-        :class="{ 'is-open': sessionCount(conn.id) > 0, 'is-connecting': pendingConnections.has(conn.id) }"
+        :data-host="conn.id"
+        @pointerdown="startMove($event, conn)"
+        @pointermove="trackMove"
+        @pointerup="finishMove"
+        @pointercancel="cancelMove"
+        :class="{ 'drop-target': dropTarget === conn.id, 'is-open': store.activeSession?.configId === conn.id, 'is-connecting': pendingConnections.has(conn.id) }"
         :aria-busy="pendingConnections.has(conn.id)"
         :disabled="pendingConnections.has(conn.id)"
         :title="`${conn.user}@${conn.host}:${conn.port}`"
@@ -166,13 +255,14 @@ function handleContextDelete() {
       >
         <span class="rail-host-name">
           <span class="rail-status" :class="{ 'is-open': sessionCount(conn.id) > 0 }"></span>
+          <Star v-if="conn.favorite" :size="12" fill="currentColor" class="favorite" />
           <span class="rail-host-label">{{ conn.name || conn.host }}</span>
         </span>
         <span class="rail-host-meta">
           <span class="rail-host-addr">
             {{ pendingConnections.has(conn.id) ? t('terminal.connecting') : `${conn.user}@${conn.host}` }}
           </span>
-          <span v-if="sessionCount(conn.id) > 0" class="rail-host-count">{{ sessionCount(conn.id) }}</span>
+          <span v-if="sessionCount(conn.id) > 1" class="rail-host-count">{{ sessionCount(conn.id) }}</span>
         </span>
       </button>
         </template>
@@ -183,8 +273,11 @@ function handleContextDelete() {
       </div>
     </div>
 
+    </template>
     <div v-if="contextMenu.visible" class="rail-context" :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }" @click.stop>
       <button type="button" @click="handleContextConnect">{{ t('common.connect') }}</button>
+      <button type="button" @click="toggleFavorite">{{ t(contextMenu.record?.favorite ? 'workbench.unstar' : 'workbench.star') }}</button>
+      <button type="button" @click="cloneHost">{{ t('workbench.clone') }}</button>
       <button type="button" @click="handleContextEdit">{{ t('common.edit') }}</button>
       <div class="rail-context-sep"></div>
       <button type="button" class="danger" @click="handleContextDelete">{{ t('common.delete') }}</button>
@@ -212,7 +305,7 @@ function handleContextDelete() {
 .rail-group-count { color: var(--color-text-3); font-size: 11px; }
 
 .host-rail {
-  width: 208px;
+  position: relative;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -221,20 +314,22 @@ function handleContextDelete() {
   border-right: 1px solid var(--app-border);
 }
 
+.rail-resizer { position: absolute; right: -3px; inset-block: 0; width: 6px; cursor: col-resize; z-index: 2; }
+.rail-resizer:hover { background: rgba(var(--primary-6), .24); }
+.favorite { color: #dc9b22; }
 .rail-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px 8px;
+  min-height: var(--workspace-header);
+  padding-inline: var(--sidebar-inset);
   flex-shrink: 0;
 }
 
 .rail-title {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--color-text-3);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-2);
 }
 
 .rail-header-actions {
@@ -263,7 +358,7 @@ function handleContextDelete() {
 }
 
 .rail-search {
-  padding: 0 10px 8px;
+  padding: 0 var(--sidebar-inset) 8px;
   flex-shrink: 0;
 }
 
@@ -291,15 +386,16 @@ function handleContextDelete() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 6px 8px;
+  padding: 0 var(--sidebar-inset) var(--sidebar-inset);
 }
 
 .rail-host {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: var(--density-pad-y) 8px;
+  gap: 2px;
+  line-height: 1.4;
+  padding: calc(var(--density-pad-y) + 2px) 8px;
   margin-bottom: 2px;
   border: none;
   border-radius: 7px;
@@ -310,12 +406,18 @@ function handleContextDelete() {
   color: var(--color-text-1);
 }
 
+.rail-host.drop-target { box-shadow: inset 0 2px rgb(var(--primary-6)); }
 .rail-host:hover:not(:disabled) {
   background: var(--color-fill-2);
 }
 
 .rail-host.is-open {
   background: var(--sftp-row-selected);
+}
+
+.rail-host-name,
+.rail-host-meta {
+  width: 100%;
 }
 
 .rail-host-name {

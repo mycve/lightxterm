@@ -2,17 +2,16 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getVersion } from '@tauri-apps/api/app'
-import { Button, Divider, Space, Tag, Tooltip, Modal, Message, Progress } from '@arco-design/web-vue'
+import { Search, Plus, PanelRight } from '@lucide/vue'
+import { Button, Space, Tag, Tooltip, Modal, Message, Progress } from '@arco-design/web-vue'
 import { useAppStore } from '@/stores/app'
 import { paletteShortcutLabel } from '@/utils/platform'
-import { useSftpTransfers } from '@/composables/useSftpTransfers'
 import appMark from '@/assets/lightxterm-mark.png'
 import { checkGithubUpdate, downloadUpdatePackage, type GitHubUpdate, onTaskProgress, revealPath, type TaskProgressEvent, type UpdateInstallResult } from '@/api/tauri'
 
 // 使用全局作用域获取 locale
 const { t } = useI18n({ useScope: 'global' })
 const store = useAppStore()
-const { transferCount } = useSftpTransfers()
 
 const currentVersion = ref(__APP_VERSION__)
 const showUpdateModal = ref(false)
@@ -33,16 +32,13 @@ let currentUpdateTaskId = ''
 // 语言/主题/密度设置已统一移入设置面板与命令面板（⌘K）
 
 function openConnectionModal() {
-  window.dispatchEvent(new CustomEvent('open-connection-modal'))
+  window.dispatchEvent(new CustomEvent('open-connection-modal', { detail: { tab: 'config' } }))
 }
 
 function openCommandPalette() {
   store.showCommandPalette = true
 }
 
-function openSettings() {
-  store.showSettings = true
-}
 
 const paletteKeys = paletteShortcutLabel()
 
@@ -185,69 +181,18 @@ onUnmounted(() => {
       </Tooltip>
     </div>
     
-    <Space size="medium">
-      <!-- 命令面板入口 -->
-      <Tooltip :content="t('topbar.commandPalette')">
-        <Button size="small" type="secondary" class="command-trigger" @click="openCommandPalette">
-          <span class="command-trigger-label">{{ t('topbar.commandPalette') }}</span>
-          <kbd class="command-trigger-key">{{ paletteKeys }}</kbd>
-        </Button>
-      </Tooltip>
-
-      <Divider direction="vertical" />
-
-      <!-- 左侧主机栏开关 -->
-      <Tooltip :content="t('topbar.hostRail')">
-        <Button
-          size="small"
-          :type="store.showHostRail ? 'primary' : 'secondary'"
-          @click="store.toggleHostRail()"
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
-            <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3" />
-          </svg>
-        </Button>
-      </Tooltip>
-
-      <!-- 右侧上下文面板开关 -->
-      <Tooltip :content="t('topbar.contextDock')">
-        <Button
-          size="small"
-          :type="store.showContextDock ? 'primary' : 'secondary'"
-          :aria-label="transferCount
-            ? `${t('topbar.contextDock')} · ${t('transfer.activeCount', { count: transferCount })}`
-            : t('topbar.contextDock')"
-          @click="store.toggleContextDock()"
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
-            <path d="M10 2.5v11" stroke="currentColor" stroke-width="1.3" />
-          </svg>
-          <span v-if="transferCount" class="topbar-transfer-count" aria-hidden="true">
-            {{ transferCount > 99 ? '99+' : transferCount }}
-          </span>
-        </Button>
-      </Tooltip>
-
-      <!-- 设置 -->
-      <Tooltip :content="t('topbar.settings')">
-        <Button size="small" type="secondary" @click="openSettings">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3" />
-            <path
-              d="M8 1.6v1.6M8 12.8v1.6M14.4 8h-1.6M3.2 8H1.6M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1M12.5 12.5l-1.1-1.1M4.6 4.6 3.5 3.5"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linecap="round"
-            />
-          </svg>
-        </Button>
-      </Tooltip>
-
-      <!-- 连接按钮 -->
+    <Button size="small" type="secondary" class="command-trigger" @click="openCommandPalette">
+      <Search :size="14" />
+      <span class="command-trigger-label">{{ t('workbench.search') }}</span>
+      <kbd class="command-trigger-key">{{ paletteKeys }}</kbd>
+    </Button>
+    <Space :size="10">
+      <Button size="small" class="layout-toggle" :aria-pressed="store.showContextDock"
+        :aria-label="t('topbar.contextDock')" :title="t('topbar.contextDock')" @click="store.toggleContextDock()">
+        <PanelRight :size="16" />
+      </Button>
       <Button type="primary" size="small" @click="openConnectionModal">
-        {{ t('topbar.connection') }}
+        <template #icon><Plus :size="14" /></template>{{ t('workbench.new') }}
       </Button>
     </Space>
   </header>
@@ -320,17 +265,27 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.topbar-transfer-count {
-  margin-inline-start: 4px;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
+.layout-toggle.arco-btn {
+  padding-inline: 8px;
+  color: var(--color-text-2);
+  background: transparent;
+}
+
+.layout-toggle[aria-pressed="true"] {
+  background: rgba(var(--primary-6), 0.1);
+  color: rgb(var(--primary-6));
+}
+
+.layout-toggle.arco-btn:hover {
+  background: var(--color-fill-2);
 }
 
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 16px;
+  position: relative;
+  padding: 8px 14px;
   background: var(--topbar-bg);
   backdrop-filter: blur(20px);
   border-bottom: 1px solid var(--app-border);
@@ -470,6 +425,14 @@ onUnmounted(() => {
   user-select: none;
 }/* 命令面板入口：把快捷键做成可发现的按钮 */
 .command-trigger {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(36vw, 460px);
+  justify-content: flex-start;
+  padding-inline: 10px;
+  border: 1px solid var(--app-border);
+  color: var(--color-text-2);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -480,6 +443,7 @@ onUnmounted(() => {
 }
 
 .command-trigger-key {
+  margin-left: auto;
   font-size: 10px;
   line-height: 1;
   padding: 2px 5px;

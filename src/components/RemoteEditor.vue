@@ -1,34 +1,37 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { 
   Modal, Button, Select, Option, Message, Space, Tag, Breadcrumb, BreadcrumbItem, Textarea
 } from '@arco-design/web-vue'
 import { sftpWriteFile } from '@/api/tauri'
-import { useAppStore, type Session } from '@/stores/app'
+import { useAppStore, type EditorTab } from '@/stores/app'
 
 const { t } = useI18n()
 const store = useAppStore()
 
-const visible = ref(false)
-const loading = ref(false)
+const props = defineProps<{ file: EditorTab }>()
+const visible = computed(() => store.activeEditorId === props.file.id)
+const loading = computed({
+  get: () => props.file.saving,
+  set: value => { props.file.saving = value },
+})
 const editorRef = ref<HTMLElement>()
 const plainEditor = ref<InstanceType<typeof Textarea>>()
-const remotePath = ref('')
-const originalContent = ref('')
-const editorText = ref('')
+const remotePath = computed(() => props.file.path)
+const originalContent = ref(props.file.content)
+const editorText = ref(props.file.content)
 const modified = computed(() => editorText.value !== originalContent.value)
-const currentMode = ref('text')
+const currentMode = ref(getModeByFilename(props.file.name))
 const enhanced = ref(false)
-const editorSession = ref<Session>()
+const editorSession = computed(() => props.file.session)
 const canSave = computed(() => {
   const session = editorSession.value
   return !!session && session.status === 'connected' && store.sessions.includes(session)
 })
 
-let aceEditor: any = null
-let aceLoadPromise: Promise<void> | null = null
-let generation = 0
+let aceEditor: import('ace-builds').Ace.Editor | null = null
+let disposed = false
 let confirmingClose = false
 
 // 语法模式选项
@@ -43,6 +46,7 @@ const modeOptions = [
   { label: 'C/C++', value: 'c_cpp' },
   { label: 'HTML', value: 'html' },
   { label: 'CSS', value: 'css' },
+  { label: 'SCSS', value: 'scss' },
   { label: 'JSON', value: 'json' },
   { label: 'XML', value: 'xml' },
   { label: 'YAML', value: 'yaml' },
@@ -73,57 +77,32 @@ const statusText = computed(() => {
   return t('editor.saved')
 })
 
-// 初始化 ACE 编辑器
-function loadAce() {
-  if ((window as any).ace) return Promise.resolve()
-  if (aceLoadPromise) return aceLoadPromise
-
-  aceLoadPromise = new Promise<void>((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.6/ace.min.js'
-    script.async = true
-    const timeout = window.setTimeout(() => {
-      script.remove()
-      reject(new Error('ACE editor load timed out'))
-    }, 5000)
-    script.onload = () => {
-      window.clearTimeout(timeout)
-      resolve()
-    }
-    script.onerror = () => {
-      window.clearTimeout(timeout)
-      script.remove()
-      reject(new Error('ACE editor load failed'))
-    }
-    document.head.appendChild(script)
-  }).catch(error => {
-    aceLoadPromise = null
-    throw error
-  })
-
-  return aceLoadPromise
-}
-
-function initEditor() {
+function initEditor(edit: typeof import('ace-builds').edit) {
   if (!editorRef.value) return
-  if (aceEditor) return
-
-  const ace = (window as any).ace
-  
-  aceEditor = ace.edit(editorRef.value)
-  aceEditor.setTheme('ace/theme/tomorrow')
-  aceEditor.setOptions({
-    fontSize: '13px',
-    showPrintMargin: false,
-    wrap: true,
-    tabSize: 2,
-    useSoftTabs: true,
-  })
-  
-  aceEditor.on('change', () => {
-    if (enhanced.value) editorText.value = aceEditor.getValue()
+  const editor = edit(editorRef.value)
+  aceEditor = editor
+  editor.setTheme('ace/theme/tomorrow_night')
+  editor.session.setUseWorker(false)
+  editor.setOptions({ fontSize: '13px', showPrintMargin: false, wrap: true, tabSize: 2 })
+  editor.on('change', () => {
+    if (enhanced.value) editorText.value = editor.getValue()
   })
 }
+
+watch(modified, value => { props.file.modified = value }, { flush: 'sync' })
+watch(() => props.file.closeRequested, requested => {
+  if (!requested) return
+  props.file.closeRequested = false
+  handleClose()
+})
+
+watch(visible, async showing => {
+  if (!showing) return
+  await nextTick()
+  aceEditor?.resize(true)
+  if (aceEditor) aceEditor.focus()
+  else plainEditor.value?.focus()
+})
 
 // 根据文件名获取模式
 function getModeByFilename(name: string): string {
@@ -140,38 +119,27 @@ function getModeByFilename(name: string): string {
   return modeMap[ext] || 'text'
 }
 
-// 打开编辑器
-async function openEditor(data: { sessionId: string; path: string; name: string; content: string }) {
-  if (visible.value) return
-  editorSession.value = store.sessions.find(session => session.sessionId === data.sessionId)
-  if (!editorSession.value) return
-  const request = ++generation
-  remotePath.value = data.path
-  originalContent.value = data.content
-  editorText.value = data.content
-  currentMode.value = getModeByFilename(data.name)
-  visible.value = true
-  
-  await nextTick()
-  plainEditor.value?.focus()
+onMounted(async () => {
+  props.file.content = ''
+  if (visible.value) plainEditor.value?.focus()
   try {
-    await loadAce()
-    if (request !== generation || !visible.value || modified.value) return
-    const focus = (plainEditor.value?.$el as HTMLElement | undefined)?.contains(document.activeElement)
-    initEditor()
+    const ace = await import('@/utils/localEditor')
+    if (disposed || modified.value) return
+    initEditor(ace.edit)
     if (!aceEditor) return
     aceEditor.setValue(editorText.value, -1)
     aceEditor.clearSelection()
-    aceEditor.session.setMode(`ace/mode/${currentMode.value}`)
+    aceEditor.session.setMode('ace/mode/' + currentMode.value)
     enhanced.value = true
     await nextTick()
-    if (request !== generation) return
-    aceEditor.resize(true)
-    if (focus) aceEditor.focus()
+    if (!disposed && visible.value) {
+      aceEditor.resize(true)
+      aceEditor.focus()
+    }
   } catch {
-    // The plain text editor remains available when syntax highlighting cannot load.
+    // Keep the plain text editor available if syntax highlighting fails.
   }
-}
+})
 
 // 切换模式
 function handleModeChange(mode: string) {
@@ -195,8 +163,8 @@ async function handleSave() {
     originalContent.value = content
     if (editorText.value === draft) editorText.value = content
     Message.success(t('message.fileSaved'))
-  } catch (error) {
-    Message.error(typeof error === 'string' ? error : (error as Error)?.message || t('common.error'))
+  } catch {
+    Message.error(t('common.error'))
   } finally {
     loading.value = false
   }
@@ -221,11 +189,7 @@ function handleClose() {
 }
 
 function closeEditor() {
-  generation++
-  visible.value = false
-  enhanced.value = false
-  aceEditor?.destroy?.()
-  aceEditor = null
+  store.closeEditor(props.file)
 }
 
 function handleEditorKeys(event: KeyboardEvent) {
@@ -240,32 +204,15 @@ function handleEditorKeys(event: KeyboardEvent) {
   }
 }
 
-// 监听打开事件
-function handleOpenEvent(e: CustomEvent) {
-  openEditor(e.detail)
-}
-
-onMounted(() => {
-  window.addEventListener('open-editor-modal', handleOpenEvent as EventListener)
-})
-
 onUnmounted(() => {
-  window.removeEventListener('open-editor-modal', handleOpenEvent as EventListener)
-  closeEditor()
+  disposed = true
+  aceEditor?.destroy()
+  aceEditor = null
 })
 </script>
 
 <template>
-  <Modal
-    v-model:visible="visible"
-    :title="t('editor.title')"
-    width="min(900px, calc(100vw - 24px))"
-    :footer="false"
-    :mask-closable="false"
-    :closable="false"
-    :esc-to-close="false"
-  >
-    <div @keydown.capture="handleEditorKeys">
+  <section v-show="visible" class="editor-workspace" @keydown.capture="handleEditorKeys">
     <!-- 头部 -->
     <div class="editor-header">
       <div class="editor-info">
@@ -319,11 +266,20 @@ onUnmounted(() => {
         </Button>
       </Space>
     </div>
-    </div>
-  </Modal>
+  </section>
 </template>
 
 <style scoped>
+.editor-workspace {
+  position: absolute;
+  inset: var(--workspace-header) 0 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg);
+  z-index: 5;
+  padding: 12px;
+}
+.editor-info { min-width: 0; overflow: auto; }
 .editor-header {
   display: flex;
   justify-content: space-between;
@@ -342,7 +298,8 @@ onUnmounted(() => {
 .editor-container,
 .editor-plain {
   width: 100%;
-  height: min(500px, 58vh);
+  flex: 1;
+  min-height: 0;
   border: 1px solid var(--color-border);
   border-radius: 8px;
   overflow: hidden;

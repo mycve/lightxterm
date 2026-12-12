@@ -10,10 +10,10 @@ const { t } = useI18n()
 const store = useAppStore()
 
 // 用 computed 保证切换语言后标签跟着更新
-const tabs = computed<Array<{ key: ContextDockTab; label: string; icon: string }>>(() => [
-  { key: 'sftp', label: t('sftp.title'), icon: '📁' },
-  { key: 'forward', label: t('dock.forward'), icon: '⇄' },
-  { key: 'mcp', label: 'MCP', icon: '' },
+const tabs = computed<Array<{ key: ContextDockTab; label: string }>>(() => [
+  { key: 'sftp', label: t('sftp.title') },
+  { key: 'forward', label: t('dock.forward') },
+  { key: 'mcp', label: 'MCP' },
 ])
 
 const resizing = ref(false)
@@ -32,14 +32,17 @@ function startResize(event: MouseEvent) {
   resizing.value = true
   const startX = event.clientX
   const startWidth = store.contextDockWidth
+  const target = store.activeSession
 
   const onMove = (moveEvent: MouseEvent) => {
+    if (store.activeSession !== target) return onUp()
     // 面板在右侧：向左拖动 = 变宽。拖动过程中只更新内存，不写 localStorage
     const next = startWidth + (startX - moveEvent.clientX)
     store.contextDockWidth = Math.min(720, Math.max(300, Math.round(next)))
   }
 
-  const onUp = () => {
+  const onUp = (): void => {
+    stopResize = undefined
     resizing.value = false
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onUp)
@@ -49,20 +52,19 @@ function startResize(event: MouseEvent) {
     store.saveToStorage()
   }
 
+  stopResize = onUp
   document.body.style.cursor = 'col-resize'
   document.body.style.userSelect = 'none'
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
 }
 
-onUnmounted(() => {
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
-})
+let stopResize: (() => void) | undefined
+onUnmounted(() => stopResize?.())
 </script>
 
 <template>
-  <aside class="context-dock" :style="{ width: dockWidth }">
+  <aside class="context-dock" :style="{ width: dockWidth, maxWidth: 'calc(100% - ' + (290 + (store.showHostRail ? store.railWidth : 0)) + 'px)' }">
     <div v-if="!showSftpPanes" class="dock-resizer" :class="{ 'is-active': resizing }" @mousedown="startResize"></div>
 
     <div class="dock-header">
@@ -75,7 +77,6 @@ onUnmounted(() => {
           :class="{ 'is-active': store.contextDockTab === tab.key }"
           @click="selectTab(tab.key)"
         >
-          <span v-if="tab.icon" class="dock-tab-icon">{{ tab.icon }}</span>
           <span class="dock-tab-label">{{ tab.label }}</span>
         </button>
       </div>
@@ -151,7 +152,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: var(--density-pad-y) 8px;
+  min-height: var(--workspace-header);
+  padding-inline: var(--sidebar-inset);
   border-bottom: 1px solid var(--app-border);
   flex-shrink: 0;
 }
@@ -169,7 +171,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: calc(var(--density-pad-y) - 1px) 9px;
+  padding: var(--density-pad-y) 6px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -188,10 +190,6 @@ onUnmounted(() => {
   background: var(--card-bg);
   color: var(--color-text-1);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.dock-tab-icon {
-  font-size: 12px;
 }
 
 .dock-close {
@@ -219,7 +217,7 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  padding: var(--density-gap);
+  padding: var(--sidebar-inset);
 }
 
 .dock-pane {
@@ -233,5 +231,6 @@ onUnmounted(() => {
 .dock-pane > * {
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 </style>

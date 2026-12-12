@@ -1,6 +1,23 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { listen, once } from '@tauri-apps/api/event'
+
+export function onWorkspaceClose(canClose: () => Promise<boolean>) {
+  return getCurrentWindow().onCloseRequested(async event => {
+    if (!await canClose()) event.preventDefault()
+  })
+}
+
+export async function terminalWindow(token: string, onClose?: () => void) {
+  const unlisten = onClose ? await once('terminal-closed-' + token, onClose) : undefined
+  try {
+    await invoke<void>('terminal_window', { token, close: !onClose })
+  } catch (error) {
+    unlisten?.()
+    throw error
+  }
+}
 
 // SSH 连接
 export interface SshEndpoint {
@@ -96,8 +113,18 @@ export async function openShell(payload: ShellOpenRequest): Promise<void> {
   return invoke('open_shell', { payload })
 }
 
-export async function startSshMcp(id: string, tabId: string, encoding: string): Promise<string> {
-  return invoke('start_ssh_mcp', { id, tabId, encoding })
+export interface McpPermissions {
+  exec: boolean
+  upload: boolean
+  download: boolean
+}
+
+export function credential(id: string, action: 'read' | 'write' | 'delete', password?: string) {
+  return invoke<string | null>('credential', { id, action, password })
+}
+
+export async function startSshMcp(id: string, tabId: string, encoding: string, permissions: McpPermissions): Promise<string> {
+  return invoke('start_ssh_mcp', { id, tabId, encoding, permissions })
 }
 
 export async function rebindSshMcp(id: string, tabId: string): Promise<void> {

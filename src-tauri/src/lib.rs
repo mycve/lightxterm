@@ -1,4 +1,6 @@
 mod github_update;
+mod credentials;
+mod terminal_window;
 mod ssh_auth;
 mod ssh_mcp;
 mod sftp_workspace;
@@ -330,7 +332,7 @@ struct ForwardResponse {
 
 fn error_with_log(context: &str, err: impl std::fmt::Display) -> String {
     let msg = format!("{}: {}", context, err);
-    eprintln!("[LightXTerm] {}", msg);
+    eprintln!("[LightXTerm] {}", context);
     msg
 }
 
@@ -581,10 +583,6 @@ fn retry_ssh_operation<T>(mut attempt_connection: impl FnMut() -> Result<T, Stri
                 if !retryable || attempt == SSH_SESSION_ATTEMPTS {
                     break;
                 }
-                eprintln!(
-                    "[LightXTerm] SSH connection attempt {}/{} failed, retrying: {}",
-                    attempt, SSH_SESSION_ATTEMPTS, last_error
-                );
                 thread::sleep(retry_delay(attempt));
             }
         }
@@ -732,30 +730,19 @@ fn start_forward_thread(
     stop: Arc<AtomicBool>,
     auth: AuthInfo,
     listener: TcpListener,
-    local_port: u16,
     remote_host: String,
     remote_port: u16,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut clients: Vec<(JoinHandle<()>, TcpStream)> = Vec::new();
         if let Err(err) = (|| -> Result<(), String> {
-            println!(
-                "[LightXTerm] Port forwarding started: 127.0.0.1:{} -> {}:{}",
-                local_port, remote_host, remote_port
-            );
-
             loop {
                 clients.retain(|(worker, _)| !worker.is_finished());
                 if stop.load(Ordering::SeqCst) {
-                    println!("[LightXTerm] Port forwarding stopped: {}", local_port);
                     break;
                 }
                 match listener.accept() {
-                    Ok((local_stream, addr)) => {
-                        println!(
-                            "[LightXTerm] New connection: {} -> {}:{}",
-                            addr, remote_host, remote_port
-                        );
+                    Ok((local_stream, _)) => {
                         let socket = match local_stream.try_clone() {
                             Ok(socket) => socket,
                             Err(err) => {
@@ -1279,7 +1266,10 @@ fn upload_local_file(
     }
     let local_file = fs::File::open(local_path)
         .map_err(|err| error_with_log("Failed to open local file", err))?;
-    upload_file_contents(sftp, local_file, remote_path, conflict, || transfer.checkpoint(), progress)
+    upload_file_contents(
+        sftp, local_file, remote_path, conflict,
+        || transfer.checkpoint(), || transfer.control.check_cancelled(), progress,
+    )
 }
 
 fn upload_file_contents(
@@ -1288,6 +1278,7 @@ fn upload_file_contents(
     remote_path: &Path,
     conflict: TransferConflict,
     checkpoint: impl Fn() -> Result<(), String>,
+    check_cancelled: impl Fn() -> Result<(), String>,
     mut progress: impl FnMut(u64),
 ) -> Result<bool, String> {
     checkpoint()?;
@@ -1306,7 +1297,9 @@ fn upload_file_contents(
             if count == 0 { break; }
             let mut pending = &buffer[..count];
             while !pending.is_empty() {
-                let written = poll_ssh(&checkpoint, "Failed to write remote file", || remote_file.write(pending))?;
+                // libssh2 can queue multiple packets per write. Finish this bounded chunk
+                // before acknowledging a pause so the remote staging file is stable.
+                let written = poll_ssh(&check_cancelled, "Failed to write remote file", || remote_file.write(pending))?;
                 if written == 0 {
                     return Err("Failed to write remote file: no bytes written".into());
                 }
@@ -2199,7 +2192,6 @@ fn register_forward(state: &AppState, payload: StartForwardRequest) -> Result<Fo
         stop.clone(),
         auth,
         listener,
-        payload.local_port,
         payload.remote_host.clone(),
         payload.remote_port,
     );
@@ -2785,9 +2777,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .on_window_event(terminal_window::close_children)
         .invoke_handler(tauri::generate_handler![
             connect_ssh,
             disconnect_ssh,
+            credentials::credential,
+            terminal_window::terminal_window,
             ssh_mcp::start_ssh_mcp,
             ssh_mcp::rebind_ssh_mcp,
             ssh_mcp::stop_ssh_mcp,

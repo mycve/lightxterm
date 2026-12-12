@@ -246,18 +246,17 @@ export function useSftp() {
     sessionId: string,
     file: { name: string; fullPath: string }
   ) {
+    const session = connectedSession(sessionId)
+    if (!session) return
+    const existing = store.editors.find(tab => tab.session === session && tab.path === file.fullPath)
+    if (existing) {
+      store.activateEditor(existing)
+      return
+    }
     loading.value = true
     try {
       const content = await sftpReadFile(sessionId, file.fullPath)
-      
-      window.dispatchEvent(new CustomEvent('open-editor-modal', {
-        detail: {
-          sessionId,
-          path: file.fullPath,
-          name: file.name,
-          content,
-        }
-      }))
+      if (session.sessionId === sessionId) store.openEditor(session, file.fullPath, file.name, content)
     } catch (error) {
       const message = getTransferError(error, t('common.error'))
       Message.error(message === 'sftp_editor_requires_utf8' ? t('editor.requiresUtf8') : message)

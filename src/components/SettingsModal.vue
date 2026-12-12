@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Modal } from '@arco-design/web-vue'
-import { useAppStore, type AppDensity, type AppTheme } from '@/stores/app'
+import { pickFile } from '@/api/tauri'
+import { Modal, Button, Switch } from '@arco-design/web-vue'
+import { THEMES } from '@/utils/themes'
+import { useAppStore, type AppDensity } from '@/stores/app'
 
 const { t, locale } = useI18n({ useScope: 'global' })
 const store = useAppStore()
-
-const THEMES: Array<{ label: string; value: AppTheme; icon: string }> = [
-  { label: 'System', value: 'system', icon: '◐' },
-  { label: 'Cloud', value: 'cloud', icon: '☼' },
-  { label: 'Slate', value: 'slate', icon: '◆' },
-  { label: 'Night', value: 'night', icon: '◑' },
-  { label: 'Warm', value: 'warm', icon: '◇' },
-]
 
 const DENSITY_VALUES: AppDensity[] = ['comfortable', 'compact', 'dense']
 
@@ -30,6 +24,13 @@ const visible = computed({
     store.showSettings = value
   },
 })
+
+async function addKey() {
+  const path = await pickFile(false, t('workbench.addKey'))
+  if (typeof path !== 'string' || store.keyFiles.includes(path)) return
+  store.keyFiles.push(path)
+  store.saveToStorage()
+}
 
 function switchLocale(value: string) {
   locale.value = value as 'zh-CN' | 'en-US'
@@ -110,11 +111,30 @@ function selectEncoding(value: string) {
           </button>
         </div>
       </section>
+      <section class="settings-group">
+        <label class="setting-row">{{ t('workbench.copySelection') }}
+          <Switch size="small" v-model="store.copySelection" @change="store.saveToStorage()" />
+        </label>
+        <label class="setting-row">{{ t('workbench.pasteRight') }}
+          <Switch size="small" v-model="store.pasteRight" @change="store.saveToStorage()" />
+        </label>
+      </section>
+      <section class="settings-group">
+        <div class="setting-row">{{ t('workbench.keys') }}
+          <Button size="small" @click="addKey">{{ t('workbench.addKey') }}</Button>
+        </div>
+        <div v-for="(path, index) in store.keyFiles" :key="path" class="setting-row">
+          <span>{{ path }}</span>
+          <Button size="mini" @click="store.keyFiles.splice(index, 1); store.saveToStorage()">{{ t('workbench.removeKey') }}</Button>
+        </div>
+      </section>
     </div>
   </Modal>
 </template>
 
 <style scoped>
+.setting-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; font-size: 13px; overflow-wrap: anywhere; }
+
 .settings {
   display: flex;
   flex-direction: column;

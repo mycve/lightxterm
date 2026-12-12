@@ -1,36 +1,101 @@
-# Logs
-logs
+# 前端依赖、构建和检查产物
+node_modules/
+/dist/
+/dist-ssr/
+/dist-verify/
+/coverage/
+.vite/
+*.tsbuildinfo
+/lightxterm-update.json
+
+# Rust / Tauri 本机构建与配置
+/target/
+/src-tauri/target/
+/src-tauri/Cargo.lock
+.cargo/config
+.cargo/config.toml
+.cargo/credentials
+.cargo/credentials.toml
+
+# 本机配置与凭据
+.env
+.env.*
+!.env.example
+*.local
+.npmrc
+.netrc
+_netrc
+.git-credentials
+.ssh/
+.gnupg/
+secrets/
+*.pem
+*.key
+*.ppk
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+id_rsa
+id_dsa
+id_ecdsa
+id_ecdsa_sk
+id_ed25519
+id_ed25519_sk
+known_hosts*
+authorized_keys
+*.pub
+
+# 本地会话、测试数据、导出和诊断文件
+/.local/
+/tmp/
+/exports/
+/backups/
+/screenshots/
+/playwright-report/
+/test-results/
+*.sqlite
+*.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.har
+*.dmp
+logs/
 *.log
+*.log.*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+*.bak
+*.tmp
+*.orig
+*.rej
+*~
 
-node_modules
-dist
-dist-ssr
-dist-verify
-*.local
-.env
-.env.*
+# Python 测试环境
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
 
-# Editor directories and files
+# 编辑器和系统文件
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-src-tauri/Cargo.lock
-src-tauri/target
-/.cargo/config.toml
-
-# Python test fixtures
-__pycache__/
-*.py[cod]
-
-

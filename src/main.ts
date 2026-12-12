@@ -3,7 +3,6 @@ import { createPinia } from 'pinia'
 import '@arco-design/web-vue/es/auto-complete/style/css.js'
 import '@arco-design/web-vue/es/breadcrumb/style/css.js'
 import '@arco-design/web-vue/es/button/style/css.js'
-import '@arco-design/web-vue/es/card/style/css.js'
 import '@arco-design/web-vue/es/checkbox/style/css.js'
 import '@arco-design/web-vue/es/divider/style/css.js'
 import '@arco-design/web-vue/es/empty/style/css.js'
@@ -25,14 +24,19 @@ import '@arco-design/web-vue/es/tag/style/css.js'
 import '@arco-design/web-vue/es/textarea/style/css.js'
 import '@arco-design/web-vue/es/tooltip/style/css.js'
 import i18n from './i18n'
+import { useAppStore } from './stores/app'
+import { mountTerminalView } from './composables/terminalWindow'
 import App from './App.vue'
 import './styles/main.css'
 
 document.documentElement.lang = localStorage.getItem('lightxterm_locale') || 'en-US'
 
-const app = createApp(App)
-
-app.use(createPinia())
-app.use(i18n)
-
-app.mount('#app')
+const view = (window as Window & { terminalView?: string }).terminalView
+if (view) {
+  mountTerminalView(view)
+} else {
+  const app = createApp(App)
+  app.use(createPinia())
+  app.use(i18n)
+  void useAppStore().loadFromStorage().finally(() => app.mount('#app'))
+}

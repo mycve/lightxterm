@@ -8,6 +8,8 @@ import {
 } from '@arco-design/web-vue'
 import { useAppStore } from '@/stores/app'
 import { useSftp, type RemoteTransferItem } from '@/composables/useSftp'
+import { Folder, File, ArrowUp, RefreshCw, Upload, Download, FolderPlus, Crosshair, CircleHelp, SquarePen } from '@lucide/vue'
+import TransferQueue from './TransferQueue.vue'
 import SftpLocalPanel from '@/components/SftpLocalPanel.vue'
 import SftpSyncPreview from '@/components/SftpSyncPreview.vue'
 import { getTransferError, useSftpTransfers, type TransferTask } from '@/composables/useSftpTransfers'
@@ -34,10 +36,7 @@ const {
   rename,
   openEditor,
 } = useSftp()
-const {
-  transferTasks, transferCount, hasFinished, cancelTransfer, canRetryTransfer, retryTransfer, clearFinishedTransfers,
-  pauseTransfer, resumeTransfer,
-} = useSftpTransfers()
+const { retryTransfer } = useSftpTransfers()
 
 const selectedKeys = ref<string[]>([])
 const folderFilter = ref('')
@@ -233,7 +232,6 @@ const tableData = computed(() => {
     .map(item => ({
       ...item,
       key: item.name,
-      icon: getFileIcon(item.name, item.isDir),
       fullPath: joinPath(currentPath.value, item.name),
     }))
     .sort((a, b) => {
@@ -250,6 +248,8 @@ const visibleFiles = computed(() => {
 })
 
 // 表格列定义 - 使用 sorter 函数实现前端排序
+const tableWidth = ref(0)
+let tableObserver: ResizeObserver | undefined
 const columns = computed(() => [
   {
     title: t('sftp.name'),
@@ -296,7 +296,7 @@ const columns = computed(() => [
       },
     },
   },
-])
+].filter(column => column.dataIndex !== 'updated' || tableWidth.value >= 390))
 
 // 选中的文件列表
 const selectedFiles = computed(() => {
@@ -308,28 +308,14 @@ const selectedFiles = computed(() => {
 // 选中的第一个文件（用于编辑等单文件操作）
 const selectedFile = computed(() => selectedFiles.value.length === 1 ? selectedFiles.value[0] : null)
 
-// 获取文件图标
-function getFileIcon(name: string, isDir: boolean): string {
-  if (isDir) return '📁'
-  const ext = name.split('.').pop()?.toLowerCase() || ''
-  const iconMap: Record<string, string> = {
-    js: '📜', ts: '📜', py: '🐍', rs: '🦀', go: '🔷', java: '☕',
-    html: '🌐', css: '🎨', json: '📋', xml: '📋', yaml: '📋', yml: '📋',
-    md: '📝', txt: '📝', pdf: '📕',
-    jpg: '🖼️', jpeg: '🖼️', png: '🖼️', gif: '🖼️', svg: '🖼️',
-    zip: '📦', tar: '📦', gz: '📦',
-    mp3: '🎵', mp4: '🎬',
-    sh: '⚙️', conf: '⚙️', env: '⚙️',
-  }
-  return iconMap[ext] || '📄'
-}
-
 // 双击行
 function handleRowDblClick(record: (typeof tableData.value)[number]) {
   const sessionId = connectedId.value
   if (!sessionId) return
   if (record.isDir) {
     navigateTo(record.fullPath)
+  } else if (/(?:\.(?:txt|md|json|ya?ml|toml|conf|ini|log|sh|py|js|ts|css|html|rs|go|java|xml|sql|vue)|^Dockerfile|^Makefile)$/i.test(record.name)) {
+    void openEditor(sessionId, record)
   } else {
     void sendDownloads(sessionId, [record], localReadyPath.value)
   }
@@ -790,6 +776,8 @@ watch(currentPath, () => { folderFilter.value = '' })
 // 会在会话 B 里"看起来仍然选中"，随后删除/下载/重命名就会作用到
 // **另一台服务器上的同名文件** —— 这是数据安全问题，不只是体验问题。
 watch([() => store.activeSessionId, connectedId], () => {
+  localReadyPath.value = undefined
+  syncRoots.value = undefined
   selectedKeys.value = []
   folderFilter.value = ''
   editingPath.value = false
@@ -875,6 +863,8 @@ const BASH_SNIPPET = `PROMPT_COMMAND='printf "\\033]7;file://%s%s\\033\\\\" "$HO
 const ZSH_SNIPPET = `precmd() { printf '\\033]7;file://%s%s\\033\\\\' "$HOST" "$PWD" }`
 
 onMounted(() => {
+  tableObserver = new ResizeObserver(([entry]) => { tableWidth.value = entry.contentRect.width })
+  if (dropArea.value) tableObserver.observe(dropArea.value)
   window.addEventListener('keydown', handleGlobalRenameKey)
   window.addEventListener('pointermove', updatePaneDrag)
   window.addEventListener('pointerup', finishPaneDrag)
@@ -890,6 +880,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  tableObserver?.disconnect()
   dropListenerMounted = false
   unlistenDrop?.()
   window.removeEventListener('keydown', handleGlobalRenameKey)
@@ -910,6 +901,7 @@ onUnmounted(() => {
    <div class="sftp-panes" :class="{ 'sftp-panes-expanded': store.sftpDualPane }">
     <div v-if="store.sftpDualPane" ref="localDropArea" class="sftp-local-drop">
       <SftpLocalPanel
+        :key="store.activeSessionId ?? undefined"
         ref="localPane"
         :can-upload="!!connectedId && !loading"
         @directory="saveLocalDirectory"
@@ -935,30 +927,24 @@ onUnmounted(() => {
     </div>
     <!-- 工具栏 -->
     <div v-if="connectedId" class="sftp-toolbar">
-      <Space>
+      <Space :size="0" wrap>
         <Tooltip :content="t('sftp.parentDir')">
-          <Button size="small" :aria-label="t('sftp.parentDir')" :disabled="currentPath === '/'" @click="goParent">⬆</Button>
+          <Button size="small" :aria-label="t('sftp.parentDir')" :disabled="currentPath === '/'" @click="goParent"><ArrowUp :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.refresh')">
-          <Button size="small" :aria-label="t('sftp.refresh')" :loading="loading" @click="handleRefresh">↻</Button>
+          <Button size="small" :aria-label="t('sftp.refresh')" :loading="loading" @click="handleRefresh"><RefreshCw :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.upload')">
-          <Button size="small" :aria-label="t('sftp.upload')" @click="handleUpload">↑</Button>
-        </Tooltip>
-        <Tooltip :content="t('sftp.uploadFolder')">
-          <Button size="small" :aria-label="t('sftp.uploadFolder')" @click="handleUploadFolder">📂</Button>
+          <Button size="small" :aria-label="t('sftp.upload')" @click="handleUpload"><Upload :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.newFolder')">
-          <Button size="small" :aria-label="t('sftp.newFolder')" @click="openCreateItemModal('folder')">＋</Button>
+          <Button size="small" :aria-label="t('sftp.newFolder')" @click="openCreateItemModal('folder')"><FolderPlus :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.download')">
-          <Button size="small" :aria-label="t('sftp.download')" :disabled="!selectedFiles.length" @click="handleDownload">↓</Button>
+          <Button size="small" :aria-label="t('sftp.download')" :disabled="!selectedFiles.length" @click="handleDownload"><Download :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.edit')">
-          <Button size="small" :aria-label="t('sftp.edit')" :disabled="!selectedFile || selectedFile.isDir" @click="handleEdit">✎</Button>
-        </Tooltip>
-        <Tooltip :content="t('sftp.rename')">
-          <Button size="small" :aria-label="t('sftp.rename')" :disabled="!selectedFile" @click="startInlineRename()">⇄</Button>
+          <Button size="small" :aria-label="t('sftp.edit')" :disabled="!selectedFile || selectedFile.isDir" @click="handleEdit"><SquarePen :size="15" /></Button>
         </Tooltip>
         <Tooltip :content="t('sftp.followCwd')">
           <Button
@@ -968,15 +954,12 @@ onUnmounted(() => {
             :type="store.followTerminalCwd ? 'primary' : 'secondary'"
             @click="handleToggleFollow"
           >
-            ◎
+            <Crosshair :size="15" />
           </Button>
         </Tooltip>
         <!-- 已开启跟随但 shell 还没上报：留一个弱化的可重查入口 -->
         <Tooltip v-if="needsShellSetup" :content="t('sftp.followCwdNotDetected')">
-          <Button size="small" type="secondary" @click="helpVisible = true">?</Button>
-        </Tooltip>
-        <Tooltip :content="t('common.delete')">
-          <Button size="small" status="danger" :aria-label="t('common.delete')" :disabled="!selectedFiles.length" @click="handleDelete">✕</Button>
+          <Button size="small" type="secondary" @click="helpVisible = true"><CircleHelp :size="15" /></Button>
         </Tooltip>
       </Space>
     </div>
@@ -1084,7 +1067,7 @@ onUnmounted(() => {
       >
         <template #name="{ record }">
           <span class="sftp-name" @contextmenu="handleRowContextMenu(record, $event)">
-            <span class="sftp-icon">{{ record.icon }}</span>
+            <component :is="record.isDir ? Folder : File" :size="15" class="sftp-icon" :class="{ folder: record.isDir }" />
             <input
               v-if="renamingKey === record.key"
               :ref="focusRenameInput"
@@ -1101,6 +1084,7 @@ onUnmounted(() => {
             <span
               v-else
               class="sftp-name-text"
+              :title="record.name + ' · ' + record.updated"
               :class="{ 'file-draggable': store.sftpDualPane }"
               :data-drop-directory="record.isDir ? record.fullPath : undefined"
               @pointerdown="startRemoteDrag($event, record)"
@@ -1119,58 +1103,7 @@ onUnmounted(() => {
     </div>
    </div>
 
-    <div class="sftp-status-bar" :class="{ 'is-idle': transferTasks.length === 0 }">
-      <div class="status-header">
-        <span>{{ t('transfer.tasks') }}</span>
-        <span v-if="transferCount" class="status-current">{{ t('transfer.activeCount', { count: transferCount }) }}</span>
-        <span v-else-if="transferTasks.length === 0" class="status-current">{{ t('transfer.idle') }}</span>
-        <select v-if="connectedId" v-model="store.sftpConflict" class="transfer-conflict" :aria-label="t('transfer.conflict')" @change="store.saveToStorage()">
-          <option value="skip">{{ t('transfer.conflictSkip') }}</option>
-          <option value="keep_both">{{ t('transfer.conflictKeepBoth') }}</option>
-        </select>
-        <Button v-if="hasFinished" size="mini" @click="clearFinishedTransfers">{{ t('transfer.clearFinished') }}</Button>
-      </div>
-
-      <div v-if="transferTasks.length" class="transfer-task-list">
-        <div v-for="task in transferTasks" :key="task.id" class="transfer-task" :data-task-id="task.id" :data-status="task.status">
-          <div class="task-main">
-            <span class="task-name" :title="task.destination">{{ task.name }}</span>
-            <span class="task-status">{{ t(`transfer.status.${task.status}`) }}</span>
-          </div>
-          <progress
-            v-if="['running', 'cancelling', 'pausing', 'paused', 'resuming', 'resume_pending'].includes(task.status)"
-            :value="task.totalBytes || task.status === 'paused' || task.status === 'resume_pending' ? task.percent : undefined"
-            :aria-label="task.name"
-            max="100"
-          />
-          <div class="task-meta">
-            <span class="task-host" :title="task.destination">{{ task.sessionLabel }} · {{ t(`transfer.${task.operation}`) }}</span>
-            <span v-if="task.operation === 'delete'">{{ t('transfer.deletedItems', { count: task.transferred }) }}</span>
-            <span v-else-if="task.totalBytes">{{ formatBytes(task.transferred) }} / {{ formatBytes(task.totalBytes) }}</span>
-            <span v-else-if="task.transferred">{{ formatBytes(task.transferred) }}</span>
-            <span v-if="task.skipped">{{ t('transfer.filesSkipped', { count: task.skipped }) }}</span>
-            <Button v-if="task.operation !== 'delete' && task.status === 'running'" class="transfer-pause" size="mini" @click.stop="pauseTransfer(task.id)">
-              {{ t('transfer.pause') }}
-            </Button>
-            <Button v-else-if="task.status === 'paused'" class="transfer-resume" size="mini" @click.stop="resumeTransfer(task.id)">
-              {{ t('transfer.resume') }}
-            </Button>
-            <Button
-              v-if="['running', 'pending', 'pausing', 'paused', 'resume_pending'].includes(task.status)"
-              size="mini"
-              status="danger"
-              @click.stop="cancelTransfer(task.id)"
-            >
-              {{ t('common.cancel') }}
-            </Button>
-            <Button v-else-if="canRetryTransfer(task)" size="mini" @click="handleRetryTransfer(task)">
-              {{ t('transfer.retry') }}
-            </Button>
-          </div>
-          <p v-if="task.error" class="task-error">{{ task.error }}</p>
-        </div>
-      </div>
-    </div>
+    <TransferQueue :connected="!!connectedId" @retry="handleRetryTransfer" />
 
     <div
       v-if="contextMenu.visible"
@@ -1288,20 +1221,12 @@ onUnmounted(() => {
 }
 .bookmark-path { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bookmark-path:hover, .bookmark-remove:hover { background: var(--color-fill-2); }
-.transfer-conflict {
-  margin-left: auto;
-  max-width: 50%;
-  border: 1px solid var(--color-border-2);
-  border-radius: 4px;
-  background: var(--color-bg-2);
-  color: var(--color-text-2);
-  font-size: 11px;
-}
 .sftp-permissions-form { display: flex; gap: 8px; margin-top: 12px; }
 .sftp-permissions-form :deep(.arco-input-wrapper) { width: 104px; }
 .sftp-properties-error { color: rgb(var(--danger-6)); margin-top: 8px; }
 
 .sftp-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1317,6 +1242,9 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr);
 }
 .sftp-panes-expanded { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 6px; }
+@container (max-width: 550px) {
+  .sftp-panes-expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1.5fr); }
+}
 .sftp-local-drop {
   min-width: 0;
   min-height: 0;
@@ -1337,8 +1265,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--card-bg);
-  border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  border-radius: 8px;
+  border: 1px solid var(--app-border);
   overflow: hidden;
 }
 
@@ -1360,32 +1288,26 @@ onUnmounted(() => {
 
 .sftp-toolbar {
   flex-shrink: 0;
-  padding: 3px var(--density-pad-x);
+  padding: var(--density-pad-y);
   border-bottom: 1px solid var(--color-border-2);
 }
 
-/* 工具栏有 9 个按钮，用更小的方形按钮降低视觉重量、也给路径留出宽度 */
-.sftp-toolbar :deep(.arco-btn) {
-  border-radius: 5px;
-  height: 22px;
-  min-width: 24px;
-  padding: 0 4px;
-  font-size: 12px;
-  line-height: 1;
-}
-
 .sftp-toolbar :deep(.arco-space) {
-  gap: 2px;
+  display: flex;
+  gap: 3px;
 }
 
-.sftp-toolbar :deep(.arco-space-item) {
-  margin-right: 2px !important;
+.sftp-toolbar :deep(.arco-btn) {
+  width: 28px;
+  min-width: 0;
+  border-radius: 5px;
+  height: 26px;
+  padding: 0;
+  font-size: 13px;
 }
 
-.sftp-toolbar :deep(.arco-btn svg) {
-  width: 12px;
-  height: 12px;
-}
+.sftp-toolbar :deep(.arco-btn-secondary:not(:hover)) { background: transparent; }
+.sftp-toolbar :deep(.arco-btn svg) { vertical-align: middle; }
 
 .sftp-path-bar {
   display: flex;
@@ -1453,20 +1375,6 @@ onUnmounted(() => {
   font-weight: 500;
 }
 
-.sftp-status-bar {
-  flex-shrink: 0;
-  padding: var(--density-pad-y) var(--density-pad-x);
-  border-top: 1px solid var(--color-border-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--density-gap);
-}
-
-/* 空闲时只占一行，把高度还给文件列表 */
-.sftp-status-bar.is-idle {
-  padding: calc(var(--density-pad-y) - 1px) var(--density-pad-x);
-}
-
 .sftp-filter {
   display: flex;
   padding: 4px var(--density-pad-x);
@@ -1485,95 +1393,6 @@ onUnmounted(() => {
   padding: 2px var(--density-pad-x) 4px;
   color: var(--color-text-3);
   font-size: 11px;
-}
-
-.status-header {
-  font-size: 12px;
-  color: var(--color-text-2);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-}
-
-.status-current {
-  color: var(--color-text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-  margin-inline-start: auto;
-}
-
-.transfer-task-list {
-  max-height: 132px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--density-gap);
-}
-
-.transfer-task {
-  padding: var(--density-pad-y) var(--density-pad-x);
-  border: 1px solid var(--color-border-2);
-  border-radius: 8px;
-}
-
-.task-main,
-.task-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
-}
-
-.task-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-1);
-}
-
-.task-status,
-.task-meta {
-  color: var(--color-text-3);
-}
-
-.task-meta {
-  margin-top: 4px;
-  align-items: center;
-  gap: 6px;
-}
-
-.task-host {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-status {
-  white-space: nowrap;
-}
-
-.transfer-task progress {
-  display: block;
-  width: 100%;
-  height: 6px;
-  margin-top: 4px;
-  accent-color: rgb(var(--primary-6));
-}
-
-.transfer-task[data-status='failed'] .task-status,
-.task-error {
-  color: rgb(var(--danger-6));
-}
-
-.task-error {
-  font-size: 11px;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
 }
 
 .sftp-table-wrapper {
@@ -1776,6 +1595,7 @@ onUnmounted(() => {
   outline: none;
 }
 
+.sftp-icon.folder { color: #ca9029; fill: #efbc5040; }
 .sftp-icon {
   font-size: 15px;
   flex-shrink: 0;

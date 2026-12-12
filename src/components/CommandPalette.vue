@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useAppStore, type AppDensity, type AppTheme } from '@/stores/app'
+import { THEMES } from '@/utils/themes'
+import { useAppStore, type AppDensity } from '@/stores/app'
 import { useTerminal } from '@/composables/useTerminal'
 import { setShellEncoding } from '@/api/tauri'
 import { isPaletteShortcut } from '@/utils/platform'
@@ -29,14 +30,6 @@ const query = ref('')
 const activeIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
 const listRef = ref<HTMLElement | null>(null)
-
-const THEMES: Array<{ label: string; value: AppTheme; icon: string }> = [
-  { label: 'System', value: 'system', icon: '◐' },
-  { label: 'Cloud', value: 'cloud', icon: '☼' },
-  { label: 'Slate', value: 'slate', icon: '◆' },
-  { label: 'Night', value: 'night', icon: '◑' },
-  { label: 'Warm', value: 'warm', icon: '◇' },
-]
 
 const DENSITY_VALUES: AppDensity[] = ['comfortable', 'compact', 'dense']
 const DENSITY_ICONS = ['▤', '▥', '▦']
@@ -75,6 +68,18 @@ const commands = computed<Command[]>(() => {
   const active = store.activeSession
   if (active) {
     const sessionId = active.sessionId
+    if (store.sessions.length > 1) {
+      for (const direction of store.splitDirections) {
+        list.push({
+          id: 'split.' + direction,
+          label: t(store.split === direction ? 'workbench.single' : 'workbench.' + direction),
+          group: t('command.groupSession'),
+          icon: { columns: '◫', rows: '⊟', grid: '⊞' }[direction],
+          keywords: 'split ' + direction,
+          run: () => store.toggleSplit(direction),
+        })
+      }
+    }
     list.push({
       id: 'session.disconnect',
       label: t('command.disconnect'),
@@ -125,7 +130,7 @@ const commands = computed<Command[]>(() => {
       id: `connect.${conn.id}`,
       label: t('command.connectTo', { name: conn.name || conn.host }),
       group: t('command.groupConnect'),
-      icon: '🔌',
+      icon: '›_',
       hint: `${conn.user}@${conn.host}:${conn.port}`,
       keywords: `${conn.name} ${conn.host} ${conn.user} ${conn.port} ${conn.note ?? ''}`,
       run: async () => { await requestConnection(conn) },
@@ -138,7 +143,7 @@ const commands = computed<Command[]>(() => {
       id: 'dock.sftp',
       label: t('command.openSftp'),
       group: t('command.groupPanel'),
-      icon: '📁',
+      icon: '▱',
       keywords: 'sftp files panel',
       run: () => store.openContextDock('sftp'),
     },

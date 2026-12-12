@@ -69,7 +69,26 @@ impl Drop for Server {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct Permissions {
+    exec: bool,
+    upload: bool,
+    download: bool,
+}
+
+impl Permissions {
+    fn allows(&self, name: &str) -> bool {
+        match name {
+            "ssh_exec" => self.exec,
+            "sftp_upload" => self.upload,
+            "sftp_download" => self.download,
+            _ => false,
+        }
+    }
+}
+
 struct Endpoint {
+    permissions: Permissions,
     connection: Mutex<Option<Connection>>,
     encoding: String,
     stopped: AtomicBool,
@@ -122,6 +141,7 @@ fn register_server(
     tab_id: String,
     connection: Connection,
     encoding: String,
+    permissions: Permissions,
     report: impl Fn(Activity) + Send + Sync + 'static,
 ) -> Result<String, String> {
     if let Some(server) = servers.get(&tab_id) {
@@ -143,6 +163,7 @@ fn register_server(
             token,
             url: url.clone(),
             endpoint: Arc::new(Endpoint {
+                permissions,
                 connection: Mutex::new(Some(connection)),
                 encoding,
                 stopped: AtomicBool::new(false),
@@ -160,6 +181,7 @@ pub(super) async fn start_ssh_mcp(
     id: String,
     tab_id: String,
     encoding: String,
+    permissions: Permissions,
 ) -> Result<String, String> {
     if encoding_rs::Encoding::for_label(encoding.as_bytes()).is_none() {
         return Err("Unsupported SSH encoding".into());
@@ -228,6 +250,7 @@ pub(super) async fn start_ssh_mcp(
         tab_id,
         connection,
         encoding,
+        permissions,
         report,
     )
 }
@@ -331,8 +354,8 @@ impl Tool {
     }
 }
 
-fn tool_list() -> Value {
-    json!({"tools": [
+fn tool_list(permissions: &Permissions) -> Value {
+    let mut list = json!({"tools": [
         {
             "name": "ssh_exec",
             "description": "Run a command through this tab's authenticated SSH connection on a separate non-interactive channel. The command starts from the account's default directory. Returns combined output, exit_code, and whether the output was truncated.",
@@ -348,7 +371,11 @@ fn tool_list() -> Value {
             "description": "Stream a remote file via SFTP to an absolute path on the LightXTerm machine. The destination directory must exist. An existing destination is preserved.",
             "inputSchema": {"type": "object", "properties": {"remote_path": {"type": "string"}, "local_path": {"type": "string"}}, "required": ["remote_path", "local_path"]}
         }
-    ]})
+    ]});
+    if let Some(tools) = list["tools"].as_array_mut() {
+        tools.retain(|tool| permissions.allows(tool["name"].as_str().unwrap_or_default()));
+    }
+    list
 }
 
 async fn handle_request(
@@ -418,7 +445,7 @@ async fn handle_request(
             })
         }
         Some("ping") => json!({}),
-        Some("tools/list") => tool_list(),
+        Some("tools/list") => tool_list(&endpoint.permissions),
         Some("tools/call") => {
             let Ok(tool) = serde_json::from_value::<Tool>(request["params"].clone()) else {
                 return rpc_error(id, -32602, "Unknown tool or invalid arguments");
@@ -444,6 +471,9 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Response {
 }
 
 async fn call_tool(endpoint: Arc<Endpoint>, tool: Tool) -> Result<Value, String> {
+    if !endpoint.permissions.allows(tool.name()) {
+        return Err("Tool disabled for this SSH tab".into());
+    }
     let connection = endpoint
         .connection
         .lock()
@@ -481,9 +511,8 @@ async fn call_tool(endpoint: Arc<Endpoint>, tool: Tool) -> Result<Value, String>
                     "completed"
                 };
             }
-            Err(error) => {
+            Err(_) => {
                 activity.status = "failed";
-                activity.error = Some(error.chars().take(500).collect());
             }
         }
         (endpoint.report)(activity);
@@ -589,6 +618,7 @@ fn upload_from_local(
         source,
         remote,
         TransferConflict::Skip,
+        checkpoint,
         checkpoint,
         |count| bytes += count,
     )? {
@@ -753,6 +783,7 @@ pub(super) fn check_loopback_tools(auth: AuthInfo, root: &Path) {
             id.into(),
             connection,
             "utf-8".into(),
+            Permissions { exec: id == "fixture", upload: true, download: true },
             report,
         )
         .unwrap()
@@ -795,6 +826,14 @@ pub(super) fn check_loopback_tools(auth: AuthInfo, root: &Path) {
             .header("Accept", "application/json, text/event-stream")
             .body(message.to_string())
     };
+    let denied = post(&other, json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"ssh_exec","arguments":{"command":"echo denied"}}
+    })).send().unwrap().text().unwrap();
+    assert!(denied.contains("Tool disabled"));
+    let available = post(&other, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
+        .send().unwrap().text().unwrap();
+    assert!(!available.contains("ssh_exec") && available.contains("sftp_upload"));
     let ping = json!({"jsonrpc":"2.0","id":1,"method":"ping"});
     assert_eq!(
         post(&url, ping.clone())

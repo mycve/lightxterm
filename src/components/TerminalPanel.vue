@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button, Message, Modal } from '@arco-design/web-vue'
+import { Grid2X2, Columns2, Rows2, Pin, Plus, Search, FileCode2, X, SquareTerminal, Command } from '@lucide/vue'
+import { Button, Modal } from '@arco-design/web-vue'
 import { useAppStore } from '@/stores/app'
 import type { Session } from '@/stores/app'
 import { useTerminal } from '@/composables/useTerminal'
@@ -13,6 +14,7 @@ const { t } = useI18n()
 const store = useAppStore()
 const { 
   terminalRef,
+  toggleWindow,
   initTerminal,
   findInTerminal,
   clearTerminalSearch,
@@ -34,6 +36,23 @@ const tabContextMenu = ref({
 })
 const { mcpPending, toggleMcp, copyMcpUrl } = useSshMcp()
 
+const duplicateNames = computed(() => {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const file of store.editors) {
+    if (seen.has(file.name)) duplicates.add(file.name)
+    seen.add(file.name)
+  }
+  return duplicates
+})
+
+const splitIcons = { columns: Columns2, rows: Rows2, grid: Grid2X2 }
+
+watch(() => store.activeEditorId, async id => {
+  await nextTick()
+  tabsListRef.value?.querySelector('.tab-item.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  if (!id && store.activeSessionId) focusTerminal(store.activeSessionId)
+})
 const panelRef = ref<HTMLElement>()
 const searchInput = ref<HTMLInputElement>()
 const searchVisible = ref(false)
@@ -139,7 +158,7 @@ let suppressTabClick = false
 /** 标签渲染顺序：拖动中先用预览顺序，松手后才提交到 store */
 const displaySessions = computed<Session[]>(() => {
   const order = dragOrder.value
-  if (!order) return store.sessions
+  if (!order) return store.sessions.slice().sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
   const byId = new Map(store.sessions.map((s) => [s.sessionId, s]))
   const ordered: Session[] = []
   for (const id of order) {
@@ -235,7 +254,11 @@ onUnmounted(() => {
 function handleTabChange(key: string) {
   // 拖动结束后浏览器仍会补发一次 click，这里丢掉它
   if (suppressTabClick) return
-  if (key === store.activeSessionId) return
+  store.activeEditorId = null
+  if (key === store.activeSessionId) {
+    focusTerminal(key)
+    return
+  }
   store.switchSession(key)
   mountTerminal(key)
 }
@@ -298,22 +321,38 @@ async function closeSessionWithConfirm(session: Session) {
   }
 }
 
-async function handleTabDoubleClick(session: Session) {
-  // 拖动后不要顺带触发重连
-  if (suppressTabClick || session.status === 'connecting' || reconnectingSessions.has(session.sessionId)) return
-  if (isSessionDisconnected(session)) {
-    await reconnect(session.sessionId)
-    return
-  }
-
-  const config = getSessionConfig(session.sessionId)
-  if (!config) {
-    Message.warning(t('message.selectConnection'))
-    return
-  }
-
-  await requestConnection(config)
+const renaming = ref<Session | null>(null)
+function handleTabDoubleClick(session: Session) {
+  if (suppressTabClick) return
+  if (isSessionDisconnected(session)) void reconnect(session.sessionId)
+  else renaming.value = session
 }
+
+function selectRename(input: unknown) {
+  if (input instanceof HTMLInputElement) input.select()
+}
+
+function rename(session: Session, event: FocusEvent) {
+  const name = (event.target as HTMLInputElement).value.trim()
+  if (renaming.value === session && name) session.label = name
+  renaming.value = null
+}
+
+function duplicate(session: Session) {
+  hideTabContextMenu()
+  const config = getSessionConfig(session.sessionId)
+  if (config) void requestConnection(config)
+}
+
+function togglePin(session: Session) {
+  hideTabContextMenu()
+  session.pinned = !session.pinned
+  store.setSessionOrder(displaySessions.value.map(item => item.sessionId))
+}
+
+watch(() => [store.split, ...store.panes], () => {
+  if (store.activeSessionId) mountTerminal(store.activeSessionId)
+}, { flush: 'post' })
 
 function openTabContextMenu(session: Session, event: MouseEvent) {
   event.preventDefault()
@@ -348,7 +387,7 @@ async function closeOtherSessions() {
   if (!session) return
 
   const ids = store.sessions
-    .filter(item => item.sessionId !== session.sessionId)
+    .filter(item => !item.pinned && item.sessionId !== session.sessionId)
     .map(item => item.sessionId)
   const confirmed = await confirmCloseSessions(store.sessions.filter(item => ids.includes(item.sessionId)))
   if (!confirmed) return
@@ -367,7 +406,7 @@ async function closeSessionsToRight() {
 
   const index = store.sessions.findIndex(item => item.sessionId === session.sessionId)
   if (index < 0) return
-  const ids = store.sessions.slice(index + 1).map(item => item.sessionId)
+  const ids = store.sessions.slice(index + 1).filter(item => !item.pinned).map(item => item.sessionId)
   const confirmed = await confirmCloseSessions(store.sessions.filter(item => ids.includes(item.sessionId)))
   if (!confirmed) return
 
@@ -429,7 +468,7 @@ const sessionActivity = computed(() => {
 <template>
   <div ref="panelRef" class="terminal-panel" @click="hideTabContextMenu">
     <!-- 会话标签页 -->
-    <div v-if="store.sessions.length > 0" class="session-tabs">
+    <div v-if="store.sessions.length > 0 || store.editors.length" class="session-tabs">
       <div class="tabs-header">
         <div ref="tabsListRef" class="tabs-list" :class="{ 'is-reordering': !!draggingId }">
           <div
@@ -437,7 +476,7 @@ const sessionActivity = computed(() => {
             :key="session.sessionId"
             class="tab-item"
             :class="{
-              active: session.sessionId === activeKey,
+              active: session.sessionId === activeKey && !store.editorVisible,
               disconnected: isSessionDisconnected(session),
               connecting: session.status === 'connecting' || reconnectingSessions.has(session.sessionId),
               'is-dragging': session.sessionId === draggingId,
@@ -450,8 +489,13 @@ const sessionActivity = computed(() => {
             :title="getSessionTitle(session)"
           >
             <span class="tab-indicator"></span>
-            <span class="tab-icon">💻</span>
-            <span class="tab-title">{{ session.label }}</span>
+            <Pin v-if="session.pinned" :size="12" class="pin" />
+            <input v-if="renaming === session" class="rename" :value="session.label" maxlength="64"
+              :ref="selectRename"
+              @pointerdown.stop @click.stop @dblclick.stop @keydown.esc="renaming = null"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
+              @blur="rename(session, $event)" />
+            <span v-else class="tab-title">{{ session.label }}</span>
             <button 
               class="tab-close" 
               @pointerdown.stop
@@ -459,14 +503,29 @@ const sessionActivity = computed(() => {
               @dblclick.stop
               :title="t('common.close')"
             >
-              ✕
+              <X :size="13" />
+            </button>
+          </div>
+          <div v-for="file in store.editors" :key="file.id" class="tab-item file-tab"
+            :class="{ active: store.activeEditorId === file.id }" :title="file.session.label + ' · ' + file.path"
+            @click="store.activateEditor(file)">
+            <FileCode2 :size="14" />
+            <span class="tab-title">{{ file.name }}</span>
+            <span v-if="duplicateNames.has(file.name)" class="file-origin">{{ file.session.label }}</span>
+            <span v-if="file.modified" :title="t('editor.modified')">●</span>
+            <button class="tab-close" :disabled="file.saving" :aria-label="t('common.close')" @click.stop="file.closeRequested = true">
+              <X :size="13" />
             </button>
           </div>
         </div>
-        <button class="tab-add" @click="openConnectionModal" :title="t('connection.addNew')">
-          +
-        </button>
-        <button type="button" class="tab-add" :title="t('terminal.search')" :aria-label="t('terminal.search')" @click="openSearch">⌕</button>
+        <button class="tab-add" @click="openConnectionModal" :title="t('connection.addNew')"><Plus :size="16" /></button>
+        <template v-if="store.sessions.length > 1">
+          <button v-for="direction in store.splitDirections" :key="direction" class="tab-add" :aria-pressed="store.split === direction"
+            :title="t(store.split === direction ? 'workbench.single' : 'workbench.' + direction)" @click="store.activeEditorId = null; store.toggleSplit(direction)">
+            <component :is="splitIcons[direction]" :size="15" />
+          </button>
+        </template>
+        <button class="tab-add" :aria-label="t('terminal.search')" :title="t('terminal.search')" @click="store.activeEditorId = null; openSearch()"><Search :size="15" /></button>
       </div>
     </div>
 
@@ -531,18 +590,10 @@ const sessionActivity = computed(() => {
     <div class="terminal-body">
       <div v-if="store.sessions.length === 0" class="terminal-empty">
         <div class="terminal-empty-inner">
-          <svg class="terminal-empty-icon" viewBox="0 0 48 48" width="44" height="44" fill="none" aria-hidden="true">
-            <rect x="4.5" y="9" width="39" height="30" rx="5" stroke="currentColor" stroke-width="2" />
-            <path
-              d="M13.5 19.5 18.5 24.5 13.5 29.5"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path d="M23.5 30h11" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          </svg>
-          <div class="terminal-empty-title">{{ t('terminal.notConnected') }}</div>
+          <SquareTerminal class="terminal-empty-icon" :size="46" :stroke-width="1.4" />
+          <div class="terminal-empty-title">LightXTerm</div>
+          <button class="start-action" @click="openNewConnection"><Plus :size="16" />{{ t('workbench.new') }}</button>
+          <button class="start-action" @click="store.showCommandPalette = true"><Command :size="15" />{{ t('workbench.palette') }}</button>
 
           <!-- 上次工作区：显式恢复，绝不自动重连 -->
           <div v-if="!restoreRun && restorable.length > 0 && !dismissedWorkspace" class="workspace-restore">
@@ -568,22 +619,18 @@ const sessionActivity = computed(() => {
             </div>
           </div>
 
-          <template v-else>
-            <Button v-if="store.connections.length" type="primary" @click="openConnectionModal">
-              {{ t('connection.list') }}
-            </Button>
-            <Button v-else type="primary" @click="openNewConnection">
-              {{ t('connection.addNew') }}
-            </Button>
-          </template>
         </div>
       </div>
       <div
         v-show="store.sessions.length > 0"
         ref="terminalRef"
+        :class="store.split"
         class="terminal-output"
         @wheel.capture="handleTerminalWheel"
       ></div>
+      <button v-if="store.activeSession?.detached" class="window-return" @click="toggleWindow(store.activeSession.sessionId)">
+        {{ t('workbench.returnTab') }}
+      </button>
       <div v-if="searchVisible" class="terminal-find" role="search" @keydown.esc.stop.prevent="closeSearch()">
         <input
           ref="searchInput"
@@ -607,11 +654,14 @@ const sessionActivity = computed(() => {
     </div>
 
     <div
-      v-if="tabContextMenu.visible"
+      v-if="tabContextMenu.visible && tabContextMenu.session"
       class="tab-context-menu"
       :style="{ left: `${tabContextMenu.x}px`, top: `${tabContextMenu.y}px` }"
       @click.stop
     >
+      <button @click="toggleWindow(tabContextMenu.session.sessionId); hideTabContextMenu()">{{ t(tabContextMenu.session.detached ? 'workbench.returnTab' : 'workbench.window') }}</button>
+      <button @click="togglePin(tabContextMenu.session)">{{ t(tabContextMenu.session.pinned ? 'workbench.unpin' : 'workbench.pin') }}</button>
+      <button @click="duplicate(tabContextMenu.session)">{{ t('workbench.duplicate') }}</button>
       <button
         type="button"
         :disabled="!tabContextMenu.session || tabContextMenu.session.status === 'connecting' || reconnectingSessions.has(tabContextMenu.session.sessionId)"
@@ -681,11 +731,14 @@ const sessionActivity = computed(() => {
 .session-tabs {
   flex-shrink: 0;
   background: var(--terminal-tab-bg);
-  border-radius: 8px 8px 0 0;
-  padding: var(--density-pad-y) 6px 0;
+  padding: 0 8px;
+  display: flex;
+  min-height: var(--workspace-header);
 }
 
 .tabs-header {
+  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -696,7 +749,7 @@ const sessionActivity = computed(() => {
   gap: 4px;
   flex: 1;
   overflow-x: auto;
-  padding-bottom: 5px;
+  padding-block: 4px;
 }
 
 .tabs-list::-webkit-scrollbar {
@@ -714,7 +767,7 @@ const sessionActivity = computed(() => {
   gap: 6px;
   padding: calc(var(--density-pad-y) + 1px) 10px;
   background: rgba(255, 255, 255, 0.05);
-  border-radius: 8px 8px 0 0;
+  border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
   position: relative;
@@ -764,7 +817,6 @@ const sessionActivity = computed(() => {
   height: 8px;
   border-radius: 50%;
   background: #4ade80;
-  box-shadow: 0 0 6px rgba(74, 222, 128, 0.5);
   flex-shrink: 0;
 }
 
@@ -787,11 +839,6 @@ const sessionActivity = computed(() => {
   background: var(--terminal-tab-bg);
   color: var(--terminal-fg);
   font-size: 12px;
-}
-
-.tab-icon {
-  font-size: 14px;
-  flex-shrink: 0;
 }
 
 .tab-title {
@@ -837,7 +884,7 @@ const sessionActivity = computed(() => {
 .tab-add {
   width: 28px;
   height: 28px;
-  border: 1px dashed rgba(255, 255, 255, 0.2);
+  border: 1px solid transparent;
   background: transparent;
   color: rgba(255, 255, 255, 0.5);
   cursor: pointer;
@@ -848,7 +895,6 @@ const sessionActivity = computed(() => {
   justify-content: center;
   transition: all 0.2s ease;
   flex-shrink: 0;
-  margin-bottom: 8px;
 }
 
 .tab-add:hover {
@@ -862,7 +908,6 @@ const sessionActivity = computed(() => {
   min-height: 0;
   position: relative;
   background: var(--terminal-bg);
-  border-radius: 0 0 8px 8px;
 }
 
 /* 上次工作区恢复卡片 */
@@ -1000,14 +1045,40 @@ const sessionActivity = computed(() => {
 
 .terminal-output {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  overflow: hidden; /* 确保滚动条固定在 xterm-viewport 内 */
+  inset: var(--density-pad-y) 0 var(--density-pad-y) var(--density-pad-x);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 6px;
+  overflow: hidden;
 }
 
 /* xterm.js 滚动条：固定显示 */
+.window-return {
+  position: absolute;
+  right: 12px;
+  top: 8px;
+  z-index: 4;
+  padding: 6px 12px;
+  color: var(--terminal-fg);
+  background: var(--terminal-tab-bg);
+  border: 1px solid var(--terminal-accent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.terminal-output.grid { grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
+.terminal-output.columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.terminal-output.rows { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.terminal-output:is(.columns,.rows,.grid) :deep(.terminal-instance) {
+  border: 1px solid rgba(150,165,190,.28);
+  padding: 6px;
+}
+.terminal-output:is(.columns,.rows,.grid) :deep(.terminal-instance.focused) { border-color: var(--terminal-accent); }
+.tab-add[aria-pressed="true"], .pin { color: var(--terminal-accent); }
+.rename { max-width: 110px; background: transparent; color: white; border: 0; }
+.file-origin { font-size: 11px; opacity: .72; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tab .tab-close { opacity: .8; }
+.file-tab { border: 0; color: var(--terminal-fg); }
 .terminal-output :deep(.xterm-viewport) {
   overflow-y: scroll !important;
   overflow-x: hidden;
@@ -1050,7 +1121,6 @@ const sessionActivity = computed(() => {
   height: 100%;
   /* 与终端同底色：终端面永远是深色，不能再叠一层浅色底 */
   background: var(--terminal-bg);
-  border-radius: 0 0 8px 8px;
   padding: 24px;
   overflow: auto;
 }
@@ -1065,17 +1135,21 @@ const sessionActivity = computed(() => {
   max-width: 340px;
 }
 
-.terminal-empty-icon {
+.terminal-empty-icon { color: var(--terminal-accent); }
+.terminal-empty-title { color: var(--terminal-fg); font-size: 23px; font-weight: 600; margin-bottom: 10px; }
+.start-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 230px;
+  padding: 11px 15px;
+  cursor: pointer;
   color: var(--terminal-fg);
-  opacity: 0.32;
+  border: 1px solid rgba(155,175,203,.16);
+  border-radius: 7px;
+  background: rgba(155,175,203,.06);
 }
-
-.terminal-empty-title {
-  font-size: 13px;
-  color: var(--terminal-fg);
-  opacity: 0.75;
-}
-
+.start-action:hover { background: rgba(155,175,203,.14); }
 .tab-context-menu {
   position: fixed;
   z-index: 3000;

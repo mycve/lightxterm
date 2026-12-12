@@ -150,7 +150,7 @@ const TARGETS = [
   ['ForwardPanel', '/src/components/ForwardPanel.vue'],
   ['SshMcpPanel', '/src/components/SshMcpPanel.vue'],
   ['ConnectionModal', '/src/components/ConnectionModal.vue'],
-  ['EditorModal', '/src/components/EditorModal.vue'],
+  ['EditorWorkspace', '/src/components/EditorWorkspace.vue'],
   ['ImportSshConfigModal', '/src/components/ImportSshConfigModal.vue'],
 ]
 
@@ -186,7 +186,7 @@ for (const scenario of SCENARIOS) {
 // 避免「渲染成功但其实是空壳」这种假通过。
 //
 // 注意：Arco 的 Modal 在 SSR 下不渲染内容（只有占位注释），
-// 因此不对 SettingsModal / ConnectionModal / EditorModal 做内容断言，
+// 因此不对 SettingsModal / ConnectionModal / EditorWorkspace 做内容断言，
 // 改为用命令面板间接覆盖设置类命令的生成逻辑。
 const byLabel = new Map(results.map((r) => [r.label, r]))
 const ASSERTIONS = {
@@ -318,7 +318,7 @@ if (normalizePath('///') !== '/') logicFailures.push('normalizePath 根目录归
 if (normalizePath('/') !== '/') logicFailures.push('normalizePath 根目录被改动')
 
 // ---------- 纯逻辑断言：工作区可恢复条目过滤 ----------
-const { restorableEntries } = await vite.ssrLoadModule('/src/utils/workspace.ts')
+const { restorableEntries, workspaceEntry, readWorkspace, restoredLayout } = await vite.ssrLoadModule('/src/utils/workspace.ts')
 
 const CONFIGS = [
   { id: 'a', name: 'A', host: '1.1.1.1', port: 22, user: 'root', authType: 'password' },
@@ -338,6 +338,23 @@ for (const [what, entries, expected] of WS_CASES) {
     logicFailures.push(`工作区筛选「${what}」: 期望 ${expected} 条，实际 ${actual} 条`)
   }
 }
+
+const sampleTabs = ['a', 'b', 'c'].map(sessionId => ({
+  sessionId, configId: 'host', label: sessionId, mcpUrl: 'private', localPath: 'private', sftpPath: 'private',
+}))
+const snapshot = sampleTabs.map(tab => workspaceEntry(tab, 'b', 'grid', ['c', 'a', 'b']))
+const recovered = readWorkspace([null, {}, ...snapshot])
+const recoveredTabs = new Map(sampleTabs.map((tab, index) => [tab, recovered[index]]))
+const full = restoredLayout(recoveredTabs)
+recoveredTabs.delete(sampleTabs[1])
+const partial = restoredLayout(recoveredTabs)
+recoveredTabs.delete(sampleTabs[2])
+const single = restoredLayout(recoveredTabs)
+if (JSON.stringify(snapshot).includes('private')) logicFailures.push('工作区泄漏路径或地址')
+if (full.panes.join() !== 'c,a,b' || full.active !== 'b' || full.split !== 'grid') logicFailures.push('工作区分屏顺序或焦点错误')
+if (partial.split !== 'columns' || partial.active !== 'c') logicFailures.push('部分恢复未降级到双栏')
+if (single.split || single.panes.length || single.active !== 'a') logicFailures.push('单个会话残留分屏')
+if (readWorkspace([{ configId: 'a', label: 'A' }]).length !== 1) logicFailures.push('旧工作区不可恢复')
 
 // ---------- 纯逻辑断言：ssh config 导入 ----------
 const { isAlreadyImported, buildConnectionFromSshHost } = await vite.ssrLoadModule(
@@ -541,6 +558,54 @@ checkDarkSurfaceStyles('components/TerminalPanel.vue', 'TerminalPanel')
   if (store.showContextDock) logicFailures.push('第一个 SSH 标签未保留关闭状态')
 }
 
+// 分屏切换焦点、重连和关闭时，各标签保留独立工具状态。
+{
+  const store = useAppStore(createPinia())
+  seedPopulated(store)
+  store.openContextDock('mcp')
+  store.contextDockWidth = 512
+  store.sftpDualPane = true
+  store.toggleSplit('columns')
+  store.switchSession('sess-2')
+  if (store.showContextDock || store.sftpDualPane || store.contextDockWidth === 512 || store.contextDockTab === 'mcp') {
+    logicFailures.push('分屏错误共享了工具面板状态')
+  }
+  store.openContextDock('forward')
+  store.switchSession('sess-1')
+  store.replaceSessionConnection('sess-1', 'renewed')
+  if (store.panes.join(',') !== 'renewed,sess-2' || store.contextDockWidth !== 512 || !store.sftpDualPane || store.contextDockTab !== 'mcp') {
+    logicFailures.push('重连未保留分屏及工具配置')
+  }
+  store.removeSession('renewed')
+  if (store.split || store.panes.length || store.contextDockTab !== 'forward') logicFailures.push('关闭标签后分屏未回收')
+}
+
+// 平铺使用现有标签。同一主机上的同名文件也应按会话分开。
+{
+  const store = useAppStore(createPinia())
+  seedPopulated(store)
+  for (const id of ['third', 'fourth', 'fifth']) {
+    store.addSession({ ...store.sessions[0], sessionId: id }, false)
+  }
+  store.toggleSplit('grid')
+  if (store.panes.join(',') !== 'sess-1,sess-2,third,fourth') logicFailures.push('平铺未显示四个不同会话')
+  store.switchSession('fifth')
+  if (store.panes.join(',') !== 'fifth,sess-2,third,fourth') logicFailures.push('切换会话覆盖了非活动分屏')
+  store.removeSession('fourth')
+  if (store.split !== 'grid' || store.panes.length !== 3) logicFailures.push('关闭第四个会话后未保留三分屏')
+  store.openEditor(store.sessions[0], '/same.txt', 'same.txt', 'first')
+  store.openEditor(store.sessions[1], '/same.txt', 'same.txt', 'second')
+  const [first, second] = store.editors
+  if (!second || first.session === second.session) logicFailures.push('跨会话复用了同一个文件标签')
+  store.activateEditor(first)
+  store.replaceSessionConnection('sess-1', 'renewed')
+  if (store.activeEditorId !== first.id) logicFailures.push('重连切走了正在编辑的文件')
+  store.openEditor(store.activeSession, '/same.txt', 'same.txt', 'repeat')
+  if (store.editors.length !== 2 || first.content !== 'first' || first.session.sessionId !== 'renewed') {
+    logicFailures.push('重连后再次打开同一文件覆盖了草稿')
+  }
+}
+
 // 重连时保留会话对象和转发规则，并使旧文件列表失效。
 {
   const store = useAppStore(createPinia())
@@ -652,7 +717,7 @@ checkDarkSurfaceStyles('components/TerminalPanel.vue', 'TerminalPanel')
 }
 
 const totalLogicChecks =
-  LOGIC_CASES.length + 5 + WS_CASES.length + IMPORT_CASES.length + 5 + 4 + 4 + 2 + 13 + 11
+  LOGIC_CASES.length + 5 + WS_CASES.length + 5 + IMPORT_CASES.length + 5 + 4 + 4 + 2 + 13 + 11 + 3 + 6
 console.log(`\n逻辑断言: ${totalLogicChecks} 条，失败 ${logicFailures.length} 条`)
 for (const f of logicFailures) console.log(`  ❌ ${f}`)
 if (!logicFailures.length) console.log('  ✅ 全部通过')

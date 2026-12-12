@@ -1,6 +1,8 @@
-/* LightXTerm 主样式 - 毛玻璃苹果风格 */
+/* 工作区主题与密度 */
 
 :root {
+  --sidebar-inset: calc(var(--density-pad-x) + 2px);
+  --workspace-header: calc(32px + 2 * var(--density-pad-y));
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   line-height: 1.5;
@@ -39,19 +41,19 @@
 
 :root[data-theme="slate"],
 :root[data-theme="system"] {
-  --app-bg: linear-gradient(135deg, #1f2937 0%, #111827 100%);
-  --topbar-bg: rgba(17, 24, 39, 0.86);
-  --panel-bg: rgba(15, 23, 42, 0.88);
-  --card-bg: #111827;
+  --app-bg: #202226;
+  --topbar-bg: #23262b;
+  --panel-bg: #1d2025;
+  --card-bg: #24272c;
   --drawer-body-bg: linear-gradient(180deg, #111827 0%, #0f172a 100%);
   --app-border: rgba(148, 163, 184, 0.18);
   --panel-shadow: rgba(0, 0, 0, 0.24);
-  --terminal-tab-bg: linear-gradient(180deg, #111827 0%, #030712 100%);
-  --terminal-bg: #050914;
+  --terminal-tab-bg: #202328;
+  --terminal-bg: #141619;
   --terminal-fg: #d6deeb;
   --terminal-cursor: #93c5fd;
   --terminal-accent: #38bdf8;
-  --terminal-tab-active: #050914;
+  --terminal-tab-active: #141619;
   --sftp-row-hover: rgba(56, 189, 248, 0.1);
   --sftp-row-selected: rgba(56, 189, 248, 0.16);
   --color-text-1: #e5e7eb;
@@ -115,6 +117,7 @@
     --drawer-body-bg: linear-gradient(180deg, #fafbfc 0%, #f5f7fa 100%);
     --app-border: rgba(15, 23, 42, 0.08);
     --panel-shadow: rgba(15, 23, 42, 0.08);
+    --terminal-tab-bg: #161d29;
     --terminal-bg: #0a0f18;
     --terminal-fg: #c9d7ff;
     --terminal-cursor: #c9d7ff;
@@ -161,80 +164,28 @@ body {
   margin: 0;
   background: var(--app-bg);
   background-attachment: fixed;
+  color: var(--color-text-1);
 }
 
 /* 覆盖 Arco Design 默认样式 */
 .arco-btn {
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 .arco-input-wrapper,
 .arco-select-view {
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.8);
+  background: var(--color-fill-2);
 }
 
 .arco-modal-wrapper .arco-modal {
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--card-bg);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 10px;
+  border: 1px solid var(--app-border);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2);
 }
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.app-title {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-}
-.panel {
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-radius: 14px;
-  padding: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.terminal-body {
-  background: rgba(10, 15, 24, 0.95);
-  border-radius: 10px;
-  padding: 10px;
-  flex: 1;
-  min-height: 150px;
-  position: relative;
-}
-
-.terminal-output {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
-}
-
 .terminal-instance {
   width: 100% !important;
   height: 100% !important;
@@ -248,13 +199,6 @@ body {
 .terminal-instance .xterm-viewport {
   width: 100% !important;
 }
-.session-tabs {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  min-height: 0;
-}
-
 .sftp-icon {
   display: inline-block;
   width: 1.2em;

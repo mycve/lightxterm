@@ -24,8 +24,11 @@ export function useSshMcp() {
         Message.success(t('terminal.mcpStopped'))
         return
       }
-      const url = await startSshMcp(session.sessionId, id, store.encoding)
-      if (!store.sessions.includes(session)) return
+      const url = await startSshMcp(session.sessionId, id, store.encoding, session.mcpPermissions ?? { exec: true, upload: true, download: true })
+      if (!store.sessions.includes(session)) {
+        await stopSshMcp(id)
+        return
+      }
       session.mcpUrl = url
       Message.success(t('terminal.mcpStarted'))
     } catch (error) {

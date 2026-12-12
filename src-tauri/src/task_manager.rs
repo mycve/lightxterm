@@ -40,6 +40,11 @@ pub struct SftpTaskControl {
 }
 
 impl SftpTaskControl {
+    pub fn check_cancelled(&self) -> Result<(), String> {
+        let state = self.state.lock().map_err(|err| err.to_string())?;
+        if state.phase == Phase::Cancelled { Err("Task cancelled".into()) } else { Ok(()) }
+    }
+
     pub fn checkpoint(
         &self,
         announce_pause: impl Fn(),
