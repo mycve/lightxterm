@@ -1,6 +1,7 @@
 mod github_update;
 mod credentials;
 mod terminal_window;
+mod local_terminal;
 mod ssh_auth;
 mod ssh_mcp;
 mod sftp_workspace;
@@ -39,6 +40,7 @@ use tauri::Window;
 #[derive(Default)]
 struct AppState {
     sessions: Mutex<HashMap<String, Arc<ManagedSession>>>,
+    local_shells: Mutex<HashMap<String, local_terminal::Handle>>,
     forwards: Mutex<HashMap<String, ForwardHandle>>,
     shells: Mutex<HashMap<String, ShellHandle>>,
     mcp_servers: Arc<Mutex<HashMap<String, ssh_mcp::Server>>>,
@@ -2783,6 +2785,8 @@ pub fn run() {
             disconnect_ssh,
             credentials::credential,
             terminal_window::terminal_window,
+            local_terminal::open_local_shell,
+            local_terminal::local_shell_event,
             ssh_mcp::start_ssh_mcp,
             ssh_mcp::rebind_ssh_mcp,
             ssh_mcp::stop_ssh_mcp,

@@ -2,8 +2,9 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getVersion } from '@tauri-apps/api/app'
-import { Search, Plus, PanelRight } from '@lucide/vue'
+import { Search, Plus, PanelRight, SquareTerminal } from '@lucide/vue'
 import { Button, Space, Tag, Tooltip, Modal, Message, Progress } from '@arco-design/web-vue'
+import { useTerminal } from '@/composables/useTerminal'
 import { useAppStore } from '@/stores/app'
 import { paletteShortcutLabel } from '@/utils/platform'
 import appMark from '@/assets/lightxterm-mark.png'
@@ -12,6 +13,7 @@ import { checkGithubUpdate, downloadUpdatePackage, type GitHubUpdate, onTaskProg
 // 使用全局作用域获取 locale
 const { t } = useI18n({ useScope: 'global' })
 const store = useAppStore()
+const { openLocalTerminal } = useTerminal()
 
 const currentVersion = ref(__APP_VERSION__)
 const showUpdateModal = ref(false)
@@ -187,9 +189,12 @@ onUnmounted(() => {
       <kbd class="command-trigger-key">{{ paletteKeys }}</kbd>
     </Button>
     <Space :size="10">
-      <Button size="small" class="layout-toggle" :aria-pressed="store.showContextDock"
+      <Button v-if="!store.activeSession?.local" size="small" class="layout-toggle" :aria-pressed="store.showContextDock"
         :aria-label="t('topbar.contextDock')" :title="t('topbar.contextDock')" @click="store.toggleContextDock()">
         <PanelRight :size="16" />
+      </Button>
+      <Button size="small" :aria-label="t('terminal.local')" @click="openLocalTerminal">
+        <template #icon><SquareTerminal :size="16" /></template>{{ t('terminal.local') }}
       </Button>
       <Button type="primary" size="small" @click="openConnectionModal">
         <template #icon><Plus :size="14" /></template>{{ t('workbench.new') }}
@@ -454,7 +459,18 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 1180px) {
+  .command-trigger {
+    position: static;
+    transform: none;
+    flex: 1;
+    min-width: 0;
+    max-width: 300px;
+    margin-inline: 16px;
+  }
+}
+
+@media (max-width: 1040px) {
   .command-trigger-label {
     display: none;
   }

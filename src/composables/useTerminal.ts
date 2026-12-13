@@ -21,6 +21,8 @@ import {
   disconnectSsh,
   rebindSshMcp,
   openShell,
+  openLocalShell,
+  closeLocalShell,
   sendShellInput,
   setShellSize,
   onShellOutput,
@@ -249,6 +251,11 @@ export function useTerminal() {
       }
       const sessionInfo = store.sessions.find(s => s.sessionId === event.id)
       if (!sessionInfo) return
+      if (sessionInfo.local) {
+        disposeTerminalSession(event.id)
+        store.removeSession(event.id)
+        return
+      }
       const wasConnected = sessionInfo.status === 'connected'
       const displayReason = event.retryable ? t('terminal.disconnectReasons.network') : getLocalizedDisconnectReason(event.reason)
       store.updateSessionStatus(event.id, 'disconnected')
@@ -415,6 +422,35 @@ export function useTerminal() {
       void syncSize(id)
     }
     if (!store.editorVisible) focusTerminal(sessionId)
+  }
+
+  async function openLocalTerminal() {
+    const id = 'local-' + crypto.randomUUID()
+    const base = t('terminal.local')
+    let number = 1
+    while (store.sessions.some(s => s.label === base + ' #' + number)) number++
+    store.addSession({
+      sessionId: id, label: base + ' #' + number, local: true, configId: '',
+      sftpPath: '', sftpItems: [], status: 'connecting',
+    })
+    try {
+      await shellListenersReady
+      await nextTick()
+      if (!store.sessions.some(s => s.sessionId === id)) return
+      const { terminal } = getOrCreateSession(id)
+      await openLocalShell(id, terminal.cols, terminal.rows)
+      if (!store.sessions.some(s => s.sessionId === id)) {
+        await closeLocalShell(id)
+        return
+      }
+      store.updateSessionStatus(id, 'connected')
+      void syncSize(id)
+      if (store.activeSessionId === id) terminal.focus()
+    } catch {
+      disposeTerminalSession(id)
+      store.removeSession(id)
+      Message.error(t('terminal.localFailed'))
+    }
   }
 
   // 连接 SSH
@@ -684,7 +720,8 @@ export function useTerminal() {
     disposeTerminalSession(sessionId)
     store.removeSession(sessionId)
     try {
-      await disconnectSsh(sessionId, mcpTabId)
+      if (session.local) await closeLocalShell(sessionId)
+      else await disconnectSsh(sessionId, mcpTabId)
     } catch {}
   }
 
@@ -758,6 +795,7 @@ export function useTerminal() {
 
   return {
     toggleWindow,
+    openLocalTerminal,
     insertSnippet(text: string) {
       const id = store.activeSessionId
       if (!id || !canSendToShell(id)) return

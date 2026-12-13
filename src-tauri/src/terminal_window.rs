@@ -48,6 +48,11 @@ pub(crate) async fn terminal_window(
 
 pub(crate) fn close_children(window: &Window, event: &WindowEvent) {
     if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+        if let Ok(mut shells) = window.state::<crate::AppState>().local_shells.lock() {
+            for (_, handle) in shells.drain() {
+                handle.stop();
+            }
+        }
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             for (label, child) in app.webview_windows() {

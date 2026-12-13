@@ -79,7 +79,7 @@ export function createConnections() {
     }
     const { keyPassphrase: _keyPassphrase, ...saved } = config
     const updated = { ...saved, credentialId: nextKey, forwardRules: previous?.forwardRules,
-      sftpBookmarks: previous?.sftpBookmarks, favorite: previous?.favorite, lastUsed: previous?.lastUsed }
+      sftpBookmarks: previous?.sftpBookmarks, favorite: previous?.favorite, lastUsed: previous?.lastUsed ?? config.lastUsed }
     const next = connections.value.slice()
     if (index >= 0) next[index] = updated
     else next.unshift(updated)

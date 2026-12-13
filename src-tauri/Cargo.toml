@@ -1,6 +1,6 @@
 [package]
 name = "lightxterm"
-version = "1.2.0"
+version = "1.3.0"
 description = "轻量级跨平台 SSH 终端客户端"
 authors = ["LightXTerm Team"]
 license = "MIT"
@@ -38,6 +38,7 @@ semver = "1"
 sha2 = "0.10"
 socket2 = { version = "0.6", features = ["all"] }
 zeroize = "1"
+portable-pty = "0.9"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]

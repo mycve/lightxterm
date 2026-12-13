@@ -12,7 +12,7 @@ export function useSshMcp() {
   const { t } = useI18n()
 
   async function toggleMcp(session: Session | null) {
-    if (!session || (!session.mcpUrl && session.status !== 'connected')) return
+    if (!session || session.local || (!session.mcpUrl && session.status !== 'connected')) return
     session.mcpTabId ??= session.sessionId
     const id = session.mcpTabId
     if (pending.value.has(id)) return

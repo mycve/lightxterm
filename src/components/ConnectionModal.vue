@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { 
-  Modal, Tabs, TabPane, Form, FormItem, Input, InputNumber, InputGroup,
+  Modal, Tabs, TabPane, Form, FormItem, Input, InputPassword, InputNumber, InputGroup, Checkbox,
   Select, Option, Button, Message, List, ListItem, ListItemMeta,
   Tag, Space, Empty, Switch, AutoComplete
 } from '@arco-design/web-vue'
@@ -23,6 +23,8 @@ const visible = ref(false)
 const activeTab = ref('list')
 const formConnecting = ref(false)
 const saving = ref(false)
+const saveOnConnect = ref(true)
+const loginInputAttrs = { autocapitalize: 'none', autocorrect: 'off', spellcheck: false }
 
 interface FingerprintPrompt {
   kind: 'fingerprint'
@@ -91,6 +93,7 @@ async function connectConnection(conn: ConnectionConfig) {
 
 // 新增连接
 function addConnection() {
+  saveOnConnect.value = true
   form.value = emptyForm()
   activeTab.value = 'config'
 }
@@ -305,7 +308,7 @@ function cancelled(restoring: boolean): ConnectionOutcome {
 }
 
 async function connectFromForm() {
-  if (formConnecting.value) return
+  if (formConnecting.value || saving.value) return
   const config = configFromForm()
   if (!config) {
     Message.warning(t('message.invalidConfig'))
@@ -313,10 +316,21 @@ async function connectFromForm() {
   }
 
   const draft = form.value
+  const shouldSave = !draft.id && saveOnConnect.value
+  if (shouldSave && !config.name) config.name = config.host
   formConnecting.value = true
   try {
     const result = await handleConnect(config)
-    if (result.status === 'connected' && activeTab.value === 'config' && form.value === draft) visible.value = false
+    if (result.status !== 'connected') return
+    if (shouldSave) {
+      try {
+        await store.saveConnection(withKeyPassphrase({ ...config, keyPassphrase: undefined, lastUsed: Date.now() }))
+      } catch {
+        Message.error(t('connection.saveFailed'))
+        return
+      }
+    }
+    if (activeTab.value === 'config' && form.value === draft) visible.value = false
   } finally {
     formConnecting.value = false
   }
@@ -373,6 +387,7 @@ onUnmounted(() => {
     :title="t('connection.title')"
     :footer="false"
     :width="700"
+    unmount-on-close
     :mask-closable="true"
   >
     <Tabs v-model:active-key="activeTab">
@@ -417,14 +432,14 @@ onUnmounted(() => {
       
       <!-- 配置表单 -->
       <TabPane key="config" :title="t('connection.config')">
-        <Form :model="form" :disabled="formConnecting || saving" layout="vertical" @submit="connectFromForm">
+        <Form class="connection-form" :model="form" :disabled="formConnecting || saving" layout="vertical" @submit="connectFromForm">
           <FormItem :label="t('connection.name')" field="name">
             <Input v-model="form.name" :placeholder="t('connection.namePlaceholder')" />
           </FormItem>
           
           <Space size="large" style="width: 100%">
             <FormItem :label="t('connection.host')" field="host" style="flex: 1">
-              <Input v-model="form.host" :placeholder="t('connection.hostPlaceholder')" />
+              <Input v-model="form.host" :input-attrs="loginInputAttrs" :placeholder="t('connection.hostPlaceholder')" />
             </FormItem>
             
             <FormItem :label="t('connection.port')" field="port" style="width: 100px">
@@ -433,7 +448,7 @@ onUnmounted(() => {
           </Space>
           
           <FormItem :label="t('connection.user')" field="user">
-            <Input v-model="form.user" :placeholder="t('connection.userPlaceholder')" />
+            <Input v-model="form.user" autocomplete="off" :input-attrs="loginInputAttrs" :placeholder="t('connection.userPlaceholder')" />
           </FormItem>
           
           <FormItem :label="t('connection.authType')" field="authType">
@@ -444,9 +459,10 @@ onUnmounted(() => {
           </FormItem>
           
           <FormItem v-if="form.authType === 'password'" :label="t('connection.password')" field="password">
-            <Input 
-              v-model="form.password" 
-              type="password"
+            <InputPassword
+              :key="form.id ?? 'new'"
+              v-model="form.password"
+              autocomplete="new-password"
               :placeholder="t('connection.passwordPlaceholder')" 
             />
           </FormItem>
@@ -469,9 +485,9 @@ onUnmounted(() => {
             :extra="t('connection.passphraseSessionOnly')"
             field="keyPassphrase"
           >
-            <Input
+            <InputPassword
+              :key="form.id ?? 'new'"
               v-model="form.keyPassphrase"
-              type="password"
               autocomplete="off"
               :placeholder="t('connection.passphrasePlaceholder')"
             />
@@ -513,7 +529,7 @@ onUnmounted(() => {
           
           </details>
           <div class="form-actions">
-            <Space>
+            <Space wrap>
               <Button
                 type="primary"
                 :loading="formConnecting || (form.id ? pendingConnections.has(form.id) : false)"
@@ -524,6 +540,7 @@ onUnmounted(() => {
               <Button :disabled="formConnecting" @click="saveConfig">
                 {{ t('connection.saveConfig') }}
               </Button>
+              <Checkbox v-if="!form.id" v-model="saveOnConnect">{{ t('connection.saveOnConnect') }}</Checkbox>
               <Button v-if="form.id" status="danger" :disabled="formConnecting" @click="deleteConfig">
                 {{ t('connection.deleteConfig') }}
               </Button>
@@ -614,6 +631,11 @@ onUnmounted(() => {
 
 .connection-list :deep(.arco-list-item:hover) {
   background: rgba(var(--primary-6), 0.06);
+}
+
+@media (max-height: 740px) {
+  .connection-form :deep(.arco-form-item) { margin-bottom: 10px; }
+  .connection-form :deep(.arco-form-item-label-col) { margin-bottom: 4px; }
 }
 
 .advanced summary { cursor: pointer; margin-bottom: 14px; color: var(--color-text-2); }

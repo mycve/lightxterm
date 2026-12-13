@@ -87,7 +87,7 @@ function openBookmark(path: string) {
   void navigateTo(path)
 }
 const dropArea = ref<HTMLElement>()
-const dropActive = ref(false)
+const dropPath = ref<string>()
 const localDropArea = ref<HTMLElement>()
 const localPane = ref<InstanceType<typeof SftpLocalPanel>>()
 const localReadyPath = ref<string>()
@@ -172,15 +172,19 @@ let dropListenerMounted = false
 function handleFileDrag(event: DragDropEvent) {
   const sessionId = connectedId.value
   if (event.type === 'leave' || !panelVisible.value || !sessionId) {
-    dropActive.value = false
+    dropPath.value = undefined
     return
   }
   const scale = window.devicePixelRatio || 1
   const point = document.elementFromPoint(event.position.x / scale, event.position.y / scale)
-  const inside = !!point && !!dropArea.value?.contains(point)
-  dropActive.value = inside && event.type !== 'drop'
-  if (inside && event.type === 'drop' && event.paths.length) {
-    const path = currentPath.value
+  if (!point || !dropArea.value?.contains(point)) {
+    dropPath.value = undefined
+    return
+  }
+  const row = point.closest('.arco-table-tr')
+  const path = row?.querySelector<HTMLElement>('[data-drop-directory]')?.dataset.dropDirectory || currentPath.value
+  dropPath.value = event.type === 'drop' ? undefined : path
+  if (event.type === 'drop' && event.paths.length) {
     void uploadDroppedPaths(sessionId, path, event.paths).then(refreshUploadedFolders)
   }
 }
@@ -796,7 +800,7 @@ let followTimer: ReturnType<typeof setTimeout> | null = null
 
 watch([connectedId, panelVisible], ([sessionId, visible]) => {
   cancelPaneDrag()
-  dropActive.value = false
+  dropPath.value = undefined
   clearFollowTimer()
   if (!sessionId || !visible) return
   const session = store.activeSession
@@ -909,12 +913,12 @@ onUnmounted(() => {
         @upload="files => connectedId && sendUploads(connectedId, currentPath, files)"
       />
       <div v-if="paneHover?.side === 'local'" class="sftp-drop-target" role="status">
-        {{ t('sftp.dropToDownload', { path: paneHover.path }) }}
+        <span>{{ t('sftp.dropToDownload', { path: paneHover.path }) }}</span>
       </div>
     </div>
     <div ref="dropArea" class="sftp-card" @contextmenu="handlePanelContextMenu" @keydown="handlePanelShortcut">
-    <div v-if="dropActive || paneHover?.side === 'remote'" class="sftp-drop-target" role="status">
-      {{ t('sftp.dropToUpload', { path: paneHover?.side === 'remote' ? paneHover.path : currentPath }) }}
+    <div v-if="dropPath || paneHover?.side === 'remote'" class="sftp-drop-target" role="status">
+      <span>{{ t('sftp.dropToUpload', { path: dropPath ?? paneHover?.path ?? currentPath }) }}</span>
     </div>
     <div v-if="store.sftpDualPane" class="remote-label">
       <span>{{ t('sftp.remoteFiles') }}</span>
@@ -1270,6 +1274,13 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.sftp-drop-target span {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--panel-bg);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .15);
+}
+
 .sftp-drop-target {
   position: absolute;
   z-index: 5;
@@ -1279,7 +1290,7 @@ onUnmounted(() => {
   padding: 12px;
   border: 2px dashed rgb(var(--primary-6));
   border-radius: 8px;
-  background: var(--panel-bg);
+  background: rgba(var(--primary-6), .08);
   color: var(--color-text-1);
   text-align: center;
   overflow-wrap: anywhere;
@@ -1404,7 +1415,11 @@ onUnmounted(() => {
 .sftp-context-menu {
   position: fixed;
   z-index: 3000;
-  min-width: 132px;
+  display: grid;
+  width: max-content;
+  min-width: 104px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px;
   background: var(--card-bg);
   border: 1px solid var(--color-border-2);
@@ -1413,7 +1428,7 @@ onUnmounted(() => {
 }
 
 .sftp-context-menu button {
-  width: 100%;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   border-radius: 6px;

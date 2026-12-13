@@ -157,6 +157,8 @@ export default {
     switchLanguage: '语言：{name}',
   },
   terminal: {
+    local: '本地终端',
+    localFailed: '无法启动本地终端',
     title: 'SSH 终端',
     encoding: '编码',
     notConnected: '未连接',
@@ -359,6 +361,8 @@ export default {
     selectFile: '选择文件',
     note: '备注',
     notePlaceholder: '用途说明',
+    saveFailed: '已连接，但配置保存失败。请检查系统凭据库后重试。',
+    saveOnConnect: '连接成功后保存配置',
     saveConfig: '保存配置',
     deleteConfig: '删除',
     unnamed: '未命名连接',

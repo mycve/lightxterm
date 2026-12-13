@@ -209,7 +209,7 @@ async def trust(cdp, name):
     await cdp.evaluate("document.querySelector('.fingerprint-content').closest('.arco-modal').querySelector('.arco-modal-footer .arco-btn-primary').click(); true")
 
 
-async def drop_files(cdp, *paths):
+async def drop_files(cdp, *paths, directory=None):
     await cdp.wait("""(() => {
         const card = document.querySelector('.sftp-card');
         if (!card) return false;
@@ -217,7 +217,10 @@ async def drop_files(cdp, *paths):
         return card.contains(document.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2));
     })()""", "The SFTP drop area is covered")
     await cdp.evaluate(f"""(async () => {{
-        const area = document.querySelector('.sftp-card').getBoundingClientRect();
+        const directory = {json.dumps(directory)};
+        const target = directory ? [...document.querySelectorAll('[data-drop-directory]')]
+            .find(el => el.dataset.dropDirectory === directory) : document.querySelector('.sftp-card');
+        const area = target.getBoundingClientRect();
         const position = {{ x: Math.round((area.left + area.width / 2) * devicePixelRatio),
                             y: Math.round((area.top + area.height / 2) * devicePixelRatio) }};
         window.fixtureDrop = {{ position, paths: {json.dumps([str(path) for path in paths])} }};
@@ -225,6 +228,8 @@ async def drop_files(cdp, *paths):
         return true;
     }})()""")
     await cdp.wait("!!document.querySelector('.sftp-drop-target')", "SFTP did not show the drop target")
+    if directory:
+        assert await cdp.evaluate(f"document.querySelector('.sftp-drop-target').textContent.includes({json.dumps(directory)})")
     await cdp.evaluate("window.__TAURI__.event.emit('tauri://drag-drop', window.fixtureDrop).then(() => true)")
 
 
@@ -259,6 +264,25 @@ async def verify_terminal_window(cdp, debug_port, main_url):
     await cdp.evaluate("document.querySelector('.window-return').click(); true")
     await cdp.wait(f"!{APP}.activeSession.detached", "Terminal did not return")
     print("Detached window kept the shell and restored its terminal", flush=True)
+
+
+async def verify_local_terminal(cdp):
+    await cdp.wait("!!document.querySelector('.topbar [aria-label=\"Local Terminal\"]')", "Local terminal action missing")
+    await cdp.evaluate("document.querySelector('.topbar [aria-label=\"Local Terminal\"]').click(); true")
+    await cdp.wait(f"{APP}.activeSession?.local && {APP}.activeSession.status === 'connected'", "Local shell failed")
+    await cdp.wait("document.querySelector('.terminal-output').textContent.includes('PS ')", "PowerShell prompt missing")
+    assert await cdp.evaluate(f"!{APP}.showContextDock && !{APP}.lastWorkspace.some(s => !s.configId)")
+    await cdp.command("Emulation.setDeviceMetricsOverride", {"width": 960, "height": 620, "deviceScaleFactor": 1, "mobile": False})
+    await cdp.wait("document.querySelector('.command-trigger').getBoundingClientRect().right < document.querySelector('.topbar .arco-space').getBoundingClientRect().left", "Terminal buttons overlap")
+    await cdp.wait(f"!!{APP}.activeSession.grid", "Local terminal size missing")
+    await cdp.command("Input.insertText", {"text": "Write-Output (12345 * 67)"})
+    await cdp.command("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    await cdp.command("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    await cdp.wait("document.querySelector('.terminal-output').textContent.includes('827115')", "Local shell input failed")
+    await cdp.evaluate(f"window.__TAURI__.core.invoke('local_shell_event', {{id:{APP}.activeSessionId,event:{{type:'input',data:'exit\\r'}}}})")
+    await cdp.wait(f"!{APP}.sessions.some(s => s.local)", "Exited local terminal was not released")
+    await cdp.command("Emulation.clearDeviceMetricsOverride", {})
+    print("Interactive local terminal and exit passed", flush=True)
 
 
 async def verify(cdp, link, echo_port, debug_port, main_url):
@@ -356,6 +380,15 @@ async def verify_workspace_tools(cdp, gateway_port, target_port, fixture):
 
     await eventually(uploaded, "Dragging a file and folder did not upload both through SFTP")
     assert TrackedSftp.peak_writes >= 2, "Independent SFTP transfers did not overlap on the server"
+    subfolder = "/home/fixture/dropped folder"
+    await cdp.wait(f"!!document.querySelector('[data-drop-directory=\"{subfolder}\"]')", "Uploaded folder missing")
+    await drop_files(cdp, dropped_file, directory=subfolder)
+
+    async def uploaded_into_folder():
+        return (remote / dropped_directory.name / dropped_file.name).exists()
+
+    await eventually(uploaded_into_folder, "File did not land in the selected folder")
+    assert (remote / dropped_directory.name / dropped_file.name).read_bytes() == dropped_file.read_bytes()
     await verify_editors(cdp, remote)
     await verify_sftp_tools(cdp, fixture, remote, dropped_file, dropped_directory)
     local = await verify_sftp_panes(cdp, fixture, remote)
@@ -674,6 +707,39 @@ async def verify_paused_transfers(cdp, local, remote):
     print("Native upload and download paused mid-transfer, kept their progress, and resumed in the same tasks", flush=True)
 
 
+async def verify_connection_form(cdp):
+    before = await cdp.evaluate(f"{APP}.connections.length")
+    for save in (True, False):
+        await cdp.evaluate("document.querySelector('.topbar .arco-btn-primary').click(); true")
+        await cdp.wait("!!document.querySelector('.form-actions input[type=checkbox]')", "Save option missing")
+        assert await cdp.evaluate(f"""(() => {{
+            const gateway = {APP}.connections.find(item => item.id === 'gateway')
+            const form = document.querySelector('.form-actions').closest('form')
+            const user = form.querySelector('input[placeholder="root / ubuntu"]')
+            const password = form.querySelector('input[autocomplete="new-password"]')
+            const save = form.querySelector('.form-actions input[type=checkbox]')
+            if (!save.checked || user.autocomplete !== 'off' || user.spellcheck ||
+                user.getAttribute('autocapitalize') !== 'none' || password.type !== 'password') return false
+            if (!{json.dumps(save)}) save.click()
+            for (const [el, value] of [
+                [form.querySelector('input[placeholder="e.g. 10.0.0.10"]'), gateway.host],
+                [form.querySelector('.arco-input-number input'), gateway.port],
+                [user, gateway.user], [password, gateway.password]
+            ]) {{
+                el.value = value
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}))
+            }}
+            password.closest('.arco-input-wrapper').querySelector('.arco-icon-hover').click()
+            return true
+        }})()""")
+        await cdp.wait("document.querySelector('input[autocomplete=new-password]')?.type === 'text'", "Password toggle failed")
+        await cdp.evaluate("document.querySelector('.form-actions button[type=submit]').click(); true")
+        await cdp.wait("!document.querySelector('.form-actions')", "New connection did not finish")
+        assert await cdp.evaluate(f"{APP}.connections.length === {before + 1}")
+    assert await cdp.evaluate(f"{APP}.connections[0].name === {json.dumps(HOST)} && !!{APP}.connections[0].credentialId")
+    print("New SSH profiles save by default, opt-out and password toggle passed", flush=True)
+
+
 async def verify_layout_restore(cdp):
     await cdp.evaluate(f"""(() => {{
         const app = {APP}
@@ -752,15 +818,17 @@ async def main():
                         async with websockets.connect(url) as ws:
                             cdp = DevTools(ws)
                             try:
+                                await verify_local_terminal(cdp)
                                 await verify(cdp, link, SshServer.echo_port, debug_port, url)
                                 await verify_workspace_tools(cdp, ssh.get_port(), target.get_port(), fixture)
                                 await verify_layout_restore(cdp)
+                                await verify_connection_form(cdp)
                                 assert await cdp.evaluate("!localStorage.lightxterm_connections.includes('fixture-only-password')")
                             finally:
                                 await cdp.evaluate(f"""
                                     document.querySelector('#app')?.__vue_app__ && Promise.all(
                                         {APP}.connections
-                                            .filter(c => ['fixture', 'gateway', 'target'].includes(c.id)
+                                            .filter(c => (['fixture', 'gateway', 'target'].includes(c.id) || c.name === '127.0.0.1')
                                                 && c.password === 'fixture-only-password' && c.credentialId)
                                             .map(c => window.__TAURI__.core.invoke('credential', {{
                                                 id: c.credentialId, action: 'delete'

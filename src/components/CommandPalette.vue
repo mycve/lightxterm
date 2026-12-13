@@ -12,7 +12,7 @@ import { Message } from '@arco-design/web-vue'
 
 const { t, locale } = useI18n({ useScope: 'global' })
 const store = useAppStore()
-const { disconnect, reconnect, reconnectingSessions, getSessionConfig } = useTerminal()
+const { openLocalTerminal, disconnect, reconnect, reconnectingSessions, getSessionConfig } = useTerminal()
 
 const { restorable, running: restoring, restoreRun, restoreWorkspace } = useWorkspaceRestore()
 
@@ -105,6 +105,13 @@ const commands = computed<Command[]>(() => {
 
   // —— 连接 ——
   list.push({
+    id: 'connection.local',
+    label: t('terminal.local'),
+    group: t('command.groupConnect'),
+    icon: '›_',
+    keywords: 'local terminal powershell shell',
+    run: openLocalTerminal,
+  }, {
     id: 'connection.new',
     label: t('command.newConnection'),
     group: t('command.groupConnect'),
@@ -258,7 +265,7 @@ const commands = computed<Command[]>(() => {
     })
   }
 
-  return list
+  return active?.local ? list.filter(item => !item.id.startsWith('dock.') && !item.id.startsWith('encoding.')) : list
 })
 
 const filtered = computed(() => {

@@ -109,6 +109,14 @@ export interface ShellOpenRequest {
   recovery?: boolean
 }
 
+export function openLocalShell(id: string, cols: number, rows: number): Promise<void> {
+  return invoke('open_local_shell', { id, cols, rows })
+}
+
+export function closeLocalShell(id: string): Promise<void> {
+  return invoke('local_shell_event', { id, event: { type: 'close' } })
+}
+
 export async function openShell(payload: ShellOpenRequest): Promise<void> {
   return invoke('open_shell', { payload })
 }
@@ -152,6 +160,7 @@ export function onSshMcpActivity(handler: (sessionId: string, activity: SshMcpAc
 }
 
 export async function sendShellInput(id: string, data: string): Promise<void> {
+  if (id.startsWith('local-')) return invoke('local_shell_event', { id, event: { type: 'input', data } })
   return invoke('send_shell_input', { payload: { id, data } })
 }
 
@@ -160,6 +169,7 @@ export async function setShellEncoding(id: string, encoding: string): Promise<vo
 }
 
 export async function setShellSize(id: string, cols: number, rows: number): Promise<void> {
+  if (id.startsWith('local-')) return invoke('local_shell_event', { id, event: { type: 'resize', cols, rows } })
   return invoke('set_shell_size', { payload: { id, cols, rows } })
 }
 

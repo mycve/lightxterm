@@ -157,6 +157,8 @@ export default {
     switchLanguage: 'Language: {name}',
   },
   terminal: {
+    local: 'Local Terminal',
+    localFailed: 'Could not start the local terminal',
     title: 'SSH Terminal',
     encoding: 'Encoding',
     notConnected: 'Not Connected',
@@ -359,6 +361,8 @@ export default {
     selectFile: 'Select File',
     note: 'Note',
     notePlaceholder: 'Description',
+    saveFailed: 'Connected, but the profile could not be saved. Check your credential store and try again.',
+    saveOnConnect: 'Save after connecting',
     saveConfig: 'Save Config',
     deleteConfig: 'Delete',
     unnamed: 'Unnamed Connection',

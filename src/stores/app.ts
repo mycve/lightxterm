@@ -30,6 +30,7 @@ export interface ConnectionConfig {
 
 // 会话接口
 export interface Session {
+  local?: boolean
   sessionId: string
   configId: string
   label: string
@@ -178,7 +179,7 @@ export const useAppStore = defineStore('app', () => {
     sessions.value.find(s => s.sessionId === activeSessionId.value) || null
   )
   const showContextDock = computed(() => activeSession.value
-    ? activeSession.value.contextDockOpen === true
+    ? !activeSession.value.local && activeSession.value.contextDockOpen === true
     : idleContextDockOpen.value
   )
   const selectedConnection = computed(() =>
@@ -336,7 +337,7 @@ export const useAppStore = defineStore('app', () => {
   function saveLayout() {
     try {
       if (sessions.value.length) {
-        lastWorkspace.value = sessions.value.map(session =>
+        lastWorkspace.value = sessions.value.filter(session => !session.local).map(session =>
           workspaceEntry(session, activeSessionId.value, split.value, panes.value))
       }
       localStorage.setItem(STORAGE_KEYS.layout, JSON.stringify({

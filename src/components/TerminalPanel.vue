@@ -15,6 +15,7 @@ const store = useAppStore()
 const { 
   terminalRef,
   toggleWindow,
+  openLocalTerminal,
   initTerminal,
   findInTerminal,
   clearTerminalSearch,
@@ -355,6 +356,7 @@ function rename(session: Session, event: FocusEvent) {
 
 function duplicate(session: Session) {
   hideTabContextMenu()
+  if (session.local) return void openLocalTerminal()
   const config = getSessionConfig(session.sessionId)
   if (config) void requestConnection(config)
 }
@@ -673,11 +675,13 @@ const sessionActivity = computed(() => {
       <button @click="togglePin(tabContextMenu.session)">{{ t(tabContextMenu.session.pinned ? 'workbench.unpin' : 'workbench.pin') }}</button>
       <button @click="duplicate(tabContextMenu.session)">{{ t('workbench.duplicate') }}</button>
       <button
+        v-if="!tabContextMenu.session.local"
         type="button"
         :disabled="!tabContextMenu.session || tabContextMenu.session.status === 'connecting' || reconnectingSessions.has(tabContextMenu.session.sessionId)"
         @click="reconnectContextSession"
       >{{ t('terminal.reconnect') }}</button>
       <button
+        v-if="!tabContextMenu.session.local"
         type="button"
         :disabled="!tabContextMenu.session || (!tabContextMenu.session.mcpUrl && tabContextMenu.session.status !== 'connected') || mcpPending.has(tabContextMenu.session.mcpTabId ?? tabContextMenu.session.sessionId)"
         @click="hideTabContextMenu(); toggleMcp(tabContextMenu.session)"

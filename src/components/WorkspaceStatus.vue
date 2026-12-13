@@ -44,13 +44,13 @@ function toggle(tab: ContextDockTab) {
     <span v-if="store.activeSession?.status === 'connected' && store.activeSession.connectMs != null">
       · {{ t('workbench.duration') }} {{ store.activeSession.connectMs }} ms
     </span>
-    <span class="encoding">{{ store.encoding.toUpperCase() }}</span>
+    <span class="encoding">{{ store.activeSession?.local ? 'UTF-8' : store.encoding.toUpperCase() }}</span>
     <span>{{ store.activeSession?.grid }}</span>
-    <button v-if="transferTasks.length" :title="t('transfer.tasks')" @click="store.openContextDock('sftp')">
+    <button v-if="transferTasks.length && !store.activeSession?.local" :title="t('transfer.tasks')" @click="store.openContextDock('sftp')">
       <ArrowDownUp :size="13" />{{ transferCount || transferTasks.length }}
       <span v-if="speed">{{ formatBytes(speed) }}/s</span>
     </button>
-    <button v-for="(icon, key) in tools" :key="key" :aria-pressed="store.showContextDock && store.contextDockTab === key" @click="toggle(key)">
+    <button v-for="(icon, key) in tools" v-show="!store.activeSession?.local" :key="key" :aria-pressed="store.showContextDock && store.contextDockTab === key" @click="toggle(key)">
       <component :is="icon" :size="14" />{{ key === 'forward' ? t('dock.forward') : key.toUpperCase() }}
     </button>
   </footer>
